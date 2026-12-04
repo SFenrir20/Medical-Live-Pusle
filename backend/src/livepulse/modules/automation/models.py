@@ -126,6 +126,10 @@ class Broadcast(Base):
     channel_id = Column(String(32), ForeignKey('chat_channels.id'), nullable=False)
     body = Column(Text, nullable=False)
     audience = Column(JSON, nullable=False, default=dict)
+    # Official API: what is sent is an approved template (name, language, one text per {{n}}).
+    template_name = Column(String(200))
+    template_language = Column(String(16))
+    template_variables = Column(JSON)
     status = Column(String(10), nullable=False, server_default='draft')
     scheduled_at = Column(DateTime(timezone=True))
     pause_reason = Column(String(200))

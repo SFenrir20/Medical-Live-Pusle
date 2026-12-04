@@ -49,6 +49,18 @@ class Settings(BaseSettings):
     wa_cloud_verify_token: str = ""
     wa_cloud_app_secret: str = ""
     wa_cloud_phone_number_id: str = ""
+    wa_cloud_token: str = ""           # permanent token of the system user (sending, templates)
+    wa_cloud_waba_id: str = ""         # WhatsApp Business account id (to read the templates)
+    # Who sends WhatsApp messages: "mirror" (linked device, default) or "cloud" (official API). Flip to
+    # "cloud" only after the real number was migrated to the Cloud API.
+    wa_send_via: str = "mirror"
+    # Messenger and Instagram direct messages (Meta Graph API). Empty = that platform is read-only.
+    meta_graph_version: str = "v25.0"
+    meta_messenger_page_id: str = ""
+    meta_messenger_token: str = ""
+    meta_instagram_account_id: str = ""      # empty = "me" (the account the token belongs to)
+    meta_instagram_token: str = ""
+    meta_instagram_api: str = "https://graph.facebook.com"   # graph.instagram.com for Instagram Login tokens
     wa_gateway_token: str = ""
     cors_origins: list[str] = []
     # Captura TikTok: account_id interno -> usuario TikTok (sin @).

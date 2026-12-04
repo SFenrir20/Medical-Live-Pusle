@@ -161,6 +161,27 @@ export function ConversationDialog({
     }
   };
 
+  const sendTemplate = async (templateId: string, variables: string[]): Promise<boolean> => {
+    setBusy(true);
+    setError("");
+    try {
+      const message = await chatApi.sendTemplate(id, crypto.randomUUID(), templateId, variables);
+      setThread((old) =>
+        old
+          ? { ...old, messages: [...old.messages.filter((m) => m.id !== message.id), message] }
+          : old,
+      );
+      setBefore(null);
+      onChanged();
+      return true;
+    } catch (e) {
+      setError(problem(e));
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const panel = (
     <ContactPanel
       detail={detail}
@@ -247,6 +268,7 @@ export function ConversationDialog({
             }
             onUnread={() => void act(() => chatApi.markUnread(id))}
             onSend={send}
+            onTemplate={sendTemplate}
             onSchedule={(text, at) => act(() => chatApi.schedule(id, text, at))}
           />
           <div className="hidden min-h-0 overflow-hidden border-l border-line min-[56rem]:flex [&>aside]:w-full">

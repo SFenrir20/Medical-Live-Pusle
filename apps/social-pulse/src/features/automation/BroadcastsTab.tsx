@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { chatApi, type WaTemplate } from "@/features/chats/api";
 import { api, Broadcast, Channel, problemText } from "./api";
 import { Banner, buttonClass, Field, ghostButtonClass, inputClass, Section, when } from "./ui";
 
@@ -74,6 +75,11 @@ function Detail({ id, canManage, onBack }: { id: number; canManage: boolean; onB
             <div className="mt-3">
               <Banner tone="warn">{b.pause_reason}</Banner>
             </div>
+          )}
+          {b.template_name && (
+            <p className="mt-4 text-xs font-semibold text-muted">
+              Plantilla {b.template_name} · {b.template_language}
+            </p>
           )}
           <p className="mt-4 whitespace-pre-line rounded-xl bg-emerald-50 p-3 text-sm text-emerald-900">
             {b.body}
@@ -223,6 +229,11 @@ export function BroadcastsTab({
     sample: { phone: string; name: string | null }[];
   } | null>(null);
   const [error, setError] = useState("");
+  // Official API: what is sent is an approved template, with one text per {{n}}.
+  const [templates, setTemplates] = useState<WaTemplate[]>([]);
+  const [templateId, setTemplateId] = useState("");
+  const [variables, setVariables] = useState<string[]>([]);
+  const [syncing, setSyncing] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -242,6 +253,43 @@ export function BroadcastsTab({
   };
   const channel = channels.find((c) => c.id === form.channel_id);
   const channelOff = channel && !channel.policy.broadcasts_enabled;
+  const official = channel?.kind === "whatsapp_cloud";
+  const template = templates.find((t) => t.id === templateId) ?? null;
+  const templateReady = !official || (!!template && variables.every((v) => v.trim()));
+
+  const loadTemplates = useCallback(async () => {
+    try {
+      const r = await chatApi.templates();
+      const approved = r.items.filter((t) => t.status === "APPROVED");
+      setTemplates(approved);
+      setTemplateId((old) => (approved.some((t) => t.id === old) ? old : (approved[0]?.id ?? "")));
+    } catch (e) {
+      setError(problemText(e));
+    }
+  }, []);
+  useEffect(() => {
+    if (official) void loadTemplates();
+  }, [official, loadTemplates]);
+  useEffect(() => {
+    setVariables(
+      Array.from({ length: template?.variables ?? 0 }, (_, i) =>
+        i === 0 ? "{{nombre|paciente}}" : "",
+      ),
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [templateId]);
+  const syncTemplates = async () => {
+    setSyncing(true);
+    setError("");
+    try {
+      await chatApi.syncTemplates();
+      await loadTemplates();
+    } catch (e) {
+      setError(problemText(e));
+    } finally {
+      setSyncing(false);
+    }
+  };
 
   const runPreview = async () => {
     setError("");
@@ -255,7 +303,18 @@ export function BroadcastsTab({
   const create = async () => {
     setError("");
     try {
-      const created = await api.createBroadcast({ ...form, audience });
+      const created = await api.createBroadcast({
+        ...form,
+        audience,
+        ...(official && template
+          ? {
+              body: "",
+              template_name: template.name,
+              template_language: template.language,
+              template_variables: variables.map((v) => v.trim()),
+            }
+          : {}),
+      });
       setCreating(false);
       setPreview(null);
       setForm({ ...form, name: "", body: "" });
@@ -326,14 +385,73 @@ export function BroadcastsTab({
               iniciar hasta que se enciendan en «Canales y seguridad».
             </Banner>
           )}
-          <Field label="2 · Mensaje" hint="{{nombre}} · {{nombre|paciente}} con valor por defecto">
-            <textarea
-              className={`${inputClass} h-24`}
-              maxLength={1000}
-              value={form.body}
-              onChange={(e) => setForm({ ...form, body: e.target.value })}
-            />
-          </Field>
+          {official ? (
+            <div className="space-y-3">
+              <Banner tone="warn">
+                En la API oficial, un mensaje masivo debe ser una{" "}
+                <strong>plantilla aprobada por Meta</strong> y se cobra por mensaje. Solo se envía a
+                quien autorizó recibir mensajes.
+              </Banner>
+              <div className="flex flex-wrap items-end gap-3">
+                <Field label="2 · Plantilla aprobada">
+                  <select
+                    className={inputClass}
+                    value={templateId}
+                    onChange={(e) => setTemplateId(e.target.value)}
+                  >
+                    {!templates.length && <option value="">No hay plantillas aprobadas</option>}
+                    {templates.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.name} · {t.language} · {t.category.toLowerCase()}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+                <button
+                  type="button"
+                  className={ghostButtonClass}
+                  disabled={syncing}
+                  onClick={() => void syncTemplates()}
+                >
+                  {syncing ? "Sincronizando…" : "Sincronizar plantillas"}
+                </button>
+              </div>
+              {template &&
+                variables.map((v, i) => (
+                  <Field
+                    key={i}
+                    label={`Variable {{${i + 1}}}`}
+                    hint="{{nombre}} · {{nombre|paciente}} con valor por defecto"
+                  >
+                    <input
+                      className={inputClass}
+                      maxLength={200}
+                      value={v}
+                      onChange={(e) =>
+                        setVariables((all) => all.map((x, j) => (j === i ? e.target.value : x)))
+                      }
+                    />
+                  </Field>
+                ))}
+              {template && (
+                <p className="whitespace-pre-line rounded-xl bg-emerald-50 p-3 text-sm text-emerald-900">
+                  {template.body}
+                </p>
+              )}
+            </div>
+          ) : (
+            <Field
+              label="2 · Mensaje"
+              hint="{{nombre}} · {{nombre|paciente}} con valor por defecto"
+            >
+              <textarea
+                className={`${inputClass} h-24`}
+                maxLength={1000}
+                value={form.body}
+                onChange={(e) => setForm({ ...form, body: e.target.value })}
+              />
+            </Field>
+          )}
           <div>
             <span className="text-xs font-bold">3 · Audiencia</span>
             <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -369,7 +487,11 @@ export function BroadcastsTab({
               </button>
             </div>
             <label className="mt-3 flex items-center gap-2 text-xs text-ink">
-              <input type="checkbox" checked={requireConsent} onChange={(e) => setRequireConsent(e.target.checked)} />
+              <input
+                type="checkbox"
+                checked={requireConsent}
+                onChange={(e) => setRequireConsent(e.target.checked)}
+              />
               Solo contactos que autorizaron WhatsApp (se marca en la ficha del contacto)
             </label>
             <p className="mt-2 text-[11px] text-muted">
@@ -388,7 +510,11 @@ export function BroadcastsTab({
           <button
             type="button"
             className={buttonClass}
-            disabled={!form.name.trim() || !form.body.trim() || !statuses.length}
+            disabled={
+              !form.name.trim() ||
+              (official ? !templateReady : !form.body.trim()) ||
+              !statuses.length
+            }
             onClick={() => void create()}
           >
             4 · Crear borrador

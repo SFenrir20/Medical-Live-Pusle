@@ -155,15 +155,19 @@ export function FunnelBuilder({
         {!locked && !funnel.site_id && (
           <div className="rounded-xl border border-line bg-primary-soft p-3 text-sm">
             <label className="flex items-start gap-2 font-semibold">
-              <input type="checkbox" checked={autoQualified}
-                onChange={(e) => setAutoQualified(e.target.checked)} className="mt-1" />
+              <input
+                type="checkbox"
+                checked={autoQualified}
+                onChange={(e) => setAutoQualified(e.target.checked)}
+                className="mt-1"
+              />
               Recibir automáticamente contactos con cita agendada
             </label>
             <p className="mt-2 text-xs text-muted">
-              Al guardar, los actuales y los próximos contactos con «Cita agendada» ingresan en
-              «{drafts[0]?.name || "la primera etapa"}». Conservan su chat y su estado en Contactos.
-              Quienes ya están en este embudo mantienen su etapa y valor.
-              Desactivar esta regla no retira los contactos existentes.
+              Al guardar, los actuales y los próximos contactos con «Cita agendada» ingresan en «
+              {drafts[0]?.name || "la primera etapa"}». Conservan su chat y su estado en Contactos.
+              Quienes ya están en este embudo mantienen su etapa y valor. Desactivar esta regla no
+              retira los contactos existentes.
             </p>
           </div>
         )}

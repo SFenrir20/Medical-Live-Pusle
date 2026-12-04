@@ -1,4 +1,4 @@
-from sqlalchemy import Column, DateTime, String, func
+from sqlalchemy import JSON, Column, DateTime, Index, Integer, String, Text, func
 
 from ...shared.db import Base
 
@@ -20,3 +20,19 @@ class MirrorReceipt(Base):
     read_at = Column(DateTime(timezone=True))
     delivered_clock = Column(String(16))
     read_clock = Column(String(16))
+
+
+class WaTemplate(Base):
+    """A WhatsApp message template, as Meta has it (created and approved in Meta's WhatsApp Manager)."""
+    __tablename__ = 'wa_templates'
+    id = Column(String(64), primary_key=True)             # Meta's template id
+    name = Column(String(200), nullable=False)
+    language = Column(String(16), nullable=False)
+    category = Column(String(20), nullable=False)         # MARKETING | UTILITY | AUTHENTICATION
+    status = Column(String(20), nullable=False)           # APPROVED | PENDING | REJECTED | PAUSED | ...
+    body = Column(Text, nullable=False)
+    variables = Column(Integer, nullable=False, server_default='0')
+    components = Column(JSON, nullable=False, default=list)
+    synced_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+    __table_args__ = (Index('ix_wa_templates_name', 'name', 'language'),)

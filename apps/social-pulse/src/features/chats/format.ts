@@ -87,14 +87,16 @@ export function dayLabel(iso: string): string {
 
 export const dayOf = (iso: string) => dayKey(new Date(iso));
 
-export function initials(name: string | null, phone: string): string {
+export function initials(name: string | null, phone: string | null): string {
   const source = (name ?? "").trim();
-  if (!source) return phone.slice(-2);
+  if (!source) return phone ? phone.slice(-2) : "?";
   const parts = source
     .replace(/[^\p{L}\p{N} ]/gu, "")
     .split(/\s+/)
     .filter(Boolean);
-  return ((parts[0]?.[0] ?? "") + (parts[1]?.[0] ?? "")).toUpperCase() || phone.slice(-2);
+  return (
+    ((parts[0]?.[0] ?? "") + (parts[1]?.[0] ?? "")).toUpperCase() || (phone ? phone.slice(-2) : "?")
+  );
 }
 
 const PALETTE = [
@@ -109,7 +111,23 @@ const PALETTE = [
 ];
 export const colorOf = (phone: string) => PALETTE[Number(phone.slice(-2)) % PALETTE.length];
 
-export const nice = (phone: string) => phone.replace(/^\+51(\d{3})(\d{3})(\d{3})$/, "+51 $1 $2 $3");
+export const nice = (phone: string | null) =>
+  phone ? phone.replace(/^\+51(\d{3})(\d{3})(\d{3})$/, "+51 $1 $2 $3") : "";
+
+export const CHANNEL_LABEL = {
+  whatsapp: "WhatsApp",
+  messenger: "Messenger",
+  instagram: "Instagram",
+} as const;
+
+/** What names a conversation: the person's name, else their phone, else the platform they wrote from. */
+export function displayName(c: {
+  name: string | null;
+  phone: string | null;
+  channel?: keyof typeof CHANNEL_LABEL;
+}): string {
+  return c.name || nice(c.phone) || `Usuario de ${CHANNEL_LABEL[c.channel ?? "whatsapp"]}`;
+}
 
 export function duration(seconds: number): string {
   const s = Math.max(0, Math.floor(seconds));

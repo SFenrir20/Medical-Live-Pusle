@@ -1,0 +1,328 @@
+"""Official WhatsApp API as the sender: free text inside 24 hours, approved templates outside it and in
+mass messages, template sync, delivery failures reported later, and the policy of the channel."""
+import hashlib
+import hmac
+import json
+from datetime import datetime, timedelta, timezone
+from uuid import uuid4
+
+import pytest
+from fastapi import HTTPException
+from sqlalchemy import select
+
+from livepulse.modules.automation import broadcasts as sender
+from livepulse.modules.chat.models import ChatChannel, ChatConversation, ChatMessage, OptOut
+from livepulse.modules.whatsapp import cloud_api, service
+from livepulse.modules.whatsapp.models import WaTemplate
+from livepulse.shared import auth as clerk
+from livepulse.shared.config import settings
+
+INGEST = {'Authorization': 'Bearer ingest-secret'}
+API, WA, AUTO = '/api/social-live', '/api/whatsapp', '/api/automation'
+HOOK, SECRET = '/api/whatsapp-cloud/webhook', 'app-secret-123'
+PHONE = '+51987654321'
+ROLES = {'ana': 'agente_ventas', 'bea': 'agente_ventas', 'sup': 'supervisor', 'boss': None}
+
+
+def auth(user):
+    return {'Authorization': f'Bearer {user}'}
+
+
+@pytest.fixture
+def cloud(monkeypatch):
+    monkeypatch.setattr(settings, 'wa_send_via', 'cloud')
+    monkeypatch.setattr(settings, 'wa_cloud_token', 'EAAB-secret')
+    monkeypatch.setattr(settings, 'wa_cloud_phone_number_id', '15167466')
+    monkeypatch.setattr(settings, 'wa_cloud_waba_id', '16727781')
+    monkeypatch.setattr(settings, 'wa_cloud_app_secret', SECRET)
+    monkeypatch.setattr(settings, 'admin_user_ids', ['boss'])
+    monkeypatch.setattr(clerk, 'clerk_configured', lambda: True)
+
+    def verify(token):
+        if token not in ROLES:
+            raise HTTPException(401)
+        return {'id': token, 'role': ROLES[token]}
+
+    monkeypatch.setattr(clerk, 'verify_token', verify)
+
+
+@pytest.fixture
+def meta(monkeypatch):
+    class Fake:
+        texts, templates, listing = [], [], []
+        error = None
+
+    fake = Fake()
+    fake.texts, fake.templates = [], []
+
+    async def send_text(phone, text):
+        fake.texts.append((phone, text))
+        if fake.error:
+            raise fake.error
+        return f'wamid.T{len(fake.texts)}'
+
+    async def send_template(phone, name, language, variables):
+        fake.templates.append((phone, name, language, variables))
+        if fake.error:
+            raise fake.error
+        return f'wamid.P{len(fake.templates)}'
+
+    async def list_templates():
+        return fake.listing
+
+    monkeypatch.setattr(cloud_api, 'send_text', send_text)
+    monkeypatch.setattr(cloud_api, 'send_template', send_template)
+    monkeypatch.setattr(cloud_api, 'list_templates', list_templates)
+    fake.listing = [
+        {'id': '101', 'name': 'recordatorio_cita', 'language': 'es', 'category': 'UTILITY', 'status': 'APPROVED',
+         'components': [{'type': 'BODY', 'text': 'Hola {{1}}, tu cita es el {{2}}.'}]},
+        {'id': '102', 'name': 'promo_octubre', 'language': 'es', 'category': 'MARKETING', 'status': 'APPROVED',
+         'components': [{'type': 'BODY', 'text': 'Hola {{1}}, tenemos una promoción para ti.'}]},
+        {'id': '103', 'name': 'pendiente', 'language': 'es', 'category': 'MARKETING', 'status': 'PENDING',
+         'components': [{'type': 'BODY', 'text': 'Texto'}]},
+    ]
+    return fake
+
+
+async def hear(factory, phone=PHONE, minutes_ago=5):
+    async with factory() as s, s.begin():
+        await service.ingest(s, {'id': str(uuid4()), 'type': 'message', 'phone': phone,
+                                 'external_id': str(uuid4()), 'from_me': False, 'body': 'Hola',
+                                 'at': (datetime.now(timezone.utc) - timedelta(minutes=minutes_ago)).isoformat()})
+
+
+async def chat(client, phone=PHONE, user='ana'):
+    r = await client.post(f'{WA}/conversations', headers=auth(user), json={'phone': phone})
+    assert r.status_code == 200, r.text
+    conversation = r.json()['id']
+    assert (await client.post(f'{WA}/conversations/{conversation}/claim', headers=auth(user))).status_code == 200
+    return conversation
+
+
+async def text(client, conversation, body='Claro', user='ana', request_id=None):
+    return await client.post(f'{WA}/conversations/{conversation}/messages', headers=auth(user),
+                             json={'request_id': request_id or str(uuid4()), 'text': body})
+
+
+async def sync(client):
+    r = await client.post(f'{WA}/templates/sync', headers=auth('sup'))
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+async def test_free_text_goes_out_inside_the_24_hour_window(env, cloud, meta):
+    client, factory = env
+    await hear(factory)
+    conversation = await chat(client)
+    request_id = str(uuid4())
+    sent = await text(client, conversation, request_id=request_id)
+    assert sent.status_code == 202 and sent.json()['status'] == 'sent'
+    assert meta.texts == [(PHONE, 'Claro')]
+    again = await text(client, conversation, request_id=request_id)
+    assert again.json()['id'] == sent.json()['id'] and len(meta.texts) == 1        # one send per request id
+    async with factory() as s:
+        message = (await s.scalars(select(ChatMessage).where(ChatMessage.direction == 'out'))).one()
+        assert (message.external_id, message.author_id, message.status) == ('wamid.T1', 'ana', 'sent')
+
+
+async def test_after_24_hours_only_a_template_may_be_sent(env, cloud, meta):
+    client, factory = env
+    await hear(factory, minutes_ago=60 * 30)
+    conversation = await chat(client)
+    blocked = await text(client, conversation)
+    assert blocked.status_code == 409 and 'plantilla' in blocked.json()['detail'] and meta.texts == []
+    await sync(client)
+    bad = await client.post(f'{WA}/conversations/{conversation}/template', headers=auth('ana'),
+                            json={'request_id': str(uuid4()), 'template_id': '101', 'variables': ['Rosa']})
+    assert bad.status_code == 422                                                    # needs two variables
+    pending = await client.post(f'{WA}/conversations/{conversation}/template', headers=auth('ana'),
+                                json={'request_id': str(uuid4()), 'template_id': '103', 'variables': []})
+    assert pending.status_code == 409                                                # not approved yet
+    ok = await client.post(f'{WA}/conversations/{conversation}/template', headers=auth('ana'),
+                           json={'request_id': str(uuid4()), 'template_id': '101',
+                                 'variables': ['Rosa', 'lunes 3 de agosto']})
+    assert ok.status_code == 202 and ok.json()['body'] == 'Hola Rosa, tu cita es el lunes 3 de agosto.'
+    assert meta.templates == [(PHONE, 'recordatorio_cita', 'es', ['Rosa', 'lunes 3 de agosto'])]
+
+
+async def test_who_may_send_and_to_whom(env, cloud, meta):
+    client, factory = env
+    await hear(factory)
+    conversation = await chat(client)
+    assert (await text(client, conversation, user='bea')).status_code in (403, 409)   # another agent's chat
+    async with factory() as s, s.begin():
+        s.add(OptOut(phone=PHONE, reason='BAJA'))
+    assert (await text(client, conversation)).status_code == 409                       # asked not to be messaged
+    assert meta.texts == []
+
+
+async def test_what_meta_refuses_is_recorded(env, cloud, meta):
+    client, factory = env
+    await hear(factory)
+    conversation = await chat(client)
+    meta.error = cloud_api.CloudError('La persona no tiene WhatsApp.', definitive=True, code=131026)
+    refused = await text(client, conversation)
+    assert refused.json()['status'] == 'blocked' and refused.json()['error'] == 'La persona no tiene WhatsApp.'
+    meta.error = cloud_api.CloudError('No se pudo confirmar el envío con Meta.', definitive=False)
+    assert (await text(client, conversation, body='otra vez')).json()['status'] == 'unknown'
+
+
+async def test_templates_are_synced_by_supervisors_and_kept_up_to_date(env, cloud, meta):
+    client, factory = env
+    assert (await client.post(f'{WA}/templates/sync', headers=auth('ana'))).status_code == 403
+    assert await sync(client) == {'synced': 3, 'deleted': 0}
+    listed = (await client.get(f'{WA}/templates', headers=auth('ana'))).json()
+    assert [t['name'] for t in listed['items']] == ['pendiente', 'promo_octubre', 'recordatorio_cita']
+    assert {t['name']: t['variables'] for t in listed['items']}['recordatorio_cita'] == 2
+    assert listed['cloud'] == {'send_via': 'cloud', 'configured': True, 'templates': True}
+    meta.listing = meta.listing[:2]                                                     # one disappeared in Meta
+    assert await sync(client) == {'synced': 2, 'deleted': 1}
+    assert [t['name'] for t in (await client.get(f'{WA}/templates', headers=auth('ana'))).json()['items']] == [
+        'promo_octubre', 'recordatorio_cita']
+    # Meta approves the pending one later and tells us by webhook
+    meta.listing = []
+    async with factory() as s, s.begin():
+        (await s.get(WaTemplate, '103')).status = 'PENDING'
+    change = {'field': 'message_template_status_update',
+              'value': {'event': 'APPROVED', 'message_template_id': 103, 'message_template_name': 'pendiente'}}
+    body = json.dumps({'object': 'whatsapp_business_account', 'entry': [{'id': 'w', 'changes': [change]}]}).encode()
+    sig = hmac.new(SECRET.encode(), body, hashlib.sha256).hexdigest()
+    assert (await client.post(HOOK, content=body, headers={'X-Hub-Signature-256': f'sha256={sig}'})).status_code == 200
+    async with factory() as s:
+        assert (await s.get(WaTemplate, '103')).status == 'APPROVED'
+
+
+async def test_a_delivery_failure_reported_later_marks_the_message(env, cloud, meta):
+    client, factory = env
+    await hear(factory)
+    conversation = await chat(client)
+    assert (await text(client, conversation)).status_code == 202
+    failed = {'field': 'messages', 'value': {'messaging_product': 'whatsapp', 'metadata': {'phone_number_id': '15167466'},
+              'statuses': [{'id': 'wamid.T1', 'status': 'failed', 'timestamp': '1800000000',
+                            'recipient_id': PHONE.lstrip('+'), 'errors': [{'code': 131047}]}]}}
+    body = json.dumps({'object': 'whatsapp_business_account', 'entry': [{'id': 'w', 'changes': [failed]}]}).encode()
+    sig = hmac.new(SECRET.encode(), body, hashlib.sha256).hexdigest()
+    assert (await client.post(HOOK, content=body, headers={'X-Hub-Signature-256': f'sha256={sig}'})).status_code == 200
+    async with factory() as s:
+        message = (await s.scalars(select(ChatMessage).where(ChatMessage.direction == 'out'))).one()
+        assert message.status == 'blocked' and '24 horas' in message.error
+
+
+async def test_the_channel_follows_the_sender_and_images_wait(env, cloud, meta):
+    client, factory = env
+    await hear(factory)
+    conversation = await chat(client)
+    async with factory() as s:
+        assert (await s.get(ChatChannel, service.CHANNEL)).kind == 'whatsapp_cloud'
+    photo = await client.post(f'{WA}/conversations/{conversation}/images', headers=auth('ana'),
+                              data={'request_id': str(uuid4()), 'text': ''},
+                              files={'file': ('a.png', b'\x89PNG\r\n\x1a\n' + b'0' * 40, 'image/png')})
+    assert photo.status_code == 409
+    status = (await client.get(f'{WA}/status', headers=auth('ana'))).json()
+    assert status['cloud']['send_via'] == 'cloud' and status['cloud']['configured'] is True
+
+
+async def test_in_mirror_mode_templates_do_not_exist(env, cloud, meta, monkeypatch):
+    client, factory = env
+    monkeypatch.setattr(settings, 'wa_send_via', 'mirror')
+    await hear(factory)
+    conversation = await chat(client)
+    await sync(client)
+    r = await client.post(f'{WA}/conversations/{conversation}/template', headers=auth('ana'),
+                          json={'request_id': str(uuid4()), 'template_id': '101', 'variables': ['a', 'b']})
+    assert r.status_code == 409
+
+
+async def contacts(client, count):
+    await client.post(f'{API}/accounts', headers=INGEST,
+                      json={'id': 'medical', 'name': 'm', 'username': 'medical.cirugias'})
+    await client.post(f'{API}/lives', headers=INGEST, json={
+        'live_id': 'L1', 'account_id': 'medical', 'started_at': '2026-10-01T12:00:00'})
+    phones = []
+    for i in range(count):
+        phone = f'98{i + 1:07d}'
+        await client.post(f'{API}/lives/L1/comments', headers=INGEST, json={
+            'username': f'user{i}', 'text': f'quiero info {phone}',
+            'timestamp': (datetime.now(timezone.utc) - timedelta(minutes=500 - i)).isoformat()})
+        phones.append('+51' + phone)
+    return phones
+
+
+async def test_a_broadcast_on_the_official_channel_is_an_approved_template(env, cloud, meta):
+    client, factory = env
+    phones = await contacts(client, 3)
+    await sync(client)
+    async with factory() as s, s.begin():
+        await service.ensure_channel(s)
+        (await s.get(ChatChannel, service.CHANNEL)).policy = {'min_delay_s': 0}       # no pause between sends
+    base = {'name': 'Promo', 'channel_id': service.CHANNEL, 'audience': {'phones': phones, 'require_consent': False}}
+    # a plain text is not enough, and neither is a template that is not approved
+    assert (await client.post(f'{AUTO}/broadcasts', headers=auth('boss'), json={**base, 'body': 'Hola'})).status_code == 422
+    pending = {**base, 'template_name': 'pendiente', 'template_language': 'es'}
+    assert (await client.post(f'{AUTO}/broadcasts', headers=auth('boss'), json=pending)).status_code == 422
+    wrong = {**base, 'template_name': 'promo_octubre', 'template_language': 'es', 'template_variables': []}
+    assert (await client.post(f'{AUTO}/broadcasts', headers=auth('boss'), json=wrong)).status_code == 422
+    good = {**base, 'template_name': 'promo_octubre', 'template_language': 'es',
+            'template_variables': ['{{nombre|paciente}}']}
+    created = await client.post(f'{AUTO}/broadcasts', headers=auth('boss'), json=good)
+    assert created.status_code == 201, created.text
+    bid = created.json()['id']
+    assert created.json()['template_name'] == 'promo_octubre' and created.json()['total'] == 3
+    started = await client.post(f'{AUTO}/broadcasts/{bid}/start', headers=auth('boss'), json={'confirm_total': 3})
+    assert started.status_code == 200, started.text
+    assert await sender.tick(factory) == 3
+    assert sorted(t[3][0] for t in meta.templates) == ['user0', 'user1', 'user2']        # {{nombre}} per person
+    detail = (await client.get(f'{AUTO}/broadcasts/{bid}', headers=auth('boss'))).json()
+    assert detail['status'] == 'sending' or detail['sent'] == 3
+    async with factory() as s:
+        sent = (await s.scalars(select(ChatMessage).where(ChatMessage.broadcast_id == bid))).all()
+        assert sorted(m.body for m in sent) == [f'Hola user{i}, tenemos una promoción para ti.' for i in range(3)]
+        assert all(m.external_id.startswith('wamid.P') for m in sent)
+
+
+async def test_broadcast_failures_pause_or_skip_the_right_way(env, cloud, meta):
+    client, factory = env
+    phones = await contacts(client, 3)
+    await sync(client)
+    async with factory() as s, s.begin():
+        await service.ensure_channel(s)
+        (await s.get(ChatChannel, service.CHANNEL)).policy = {'min_delay_s': 0}       # no pause between sends
+    body = {'name': 'Promo', 'channel_id': service.CHANNEL, 'audience': {'phones': phones, 'require_consent': False},
+            'template_name': 'promo_octubre', 'template_language': 'es', 'template_variables': ['Rosa']}
+    bid = (await client.post(f'{AUTO}/broadcasts', headers=auth('boss'), json=body)).json()['id']
+    await client.post(f'{AUTO}/broadcasts/{bid}/start', headers=auth('boss'), json={'confirm_total': 3})
+    # one person cannot receive it: only that person is marked, the others go out
+    calls = {'n': 0}
+    original = meta.templates
+
+    async def flaky(phone, name, language, variables):
+        calls['n'] += 1
+        original.append((phone, name, language, variables))
+        if calls['n'] == 1:
+            raise cloud_api.CloudError('La persona no tiene WhatsApp.', definitive=True, code=131026)
+        return f'wamid.P{calls["n"]}'
+
+    cloud_api.send_template, saved = flaky, cloud_api.send_template
+    try:
+        assert await sender.tick(factory) == 2
+    finally:
+        cloud_api.send_template = saved
+    detail = (await client.get(f'{AUTO}/broadcasts/{bid}', headers=auth('boss'))).json()
+    assert detail['failed'] == 1 and detail['sent'] == 2
+    # a rejected token pauses the whole broadcast instead of failing everyone
+    phones2 = phones[:1]
+    body2 = {**body, 'name': 'Otra', 'audience': {'phones': phones2, 'require_consent': False}}
+    bid2 = (await client.post(f'{AUTO}/broadcasts', headers=auth('boss'), json=body2)).json()['id']
+    await client.post(f'{AUTO}/broadcasts/{bid2}/start', headers=auth('boss'), json={'confirm_total': 1})
+    meta.error = cloud_api.CloudError('El token venció.', definitive=True, code=190)
+    assert await sender.tick(factory) == 0
+    paused = (await client.get(f'{AUTO}/broadcasts/{bid2}', headers=auth('boss'))).json()
+    assert paused['status'] == 'paused' and 'token' in paused['pause_reason']
+
+
+async def test_a_conversation_is_not_created_twice_for_the_same_phone(env, cloud, meta):
+    client, factory = env
+    await hear(factory)
+    await chat(client)
+    async with factory() as s:
+        assert len((await s.scalars(select(ChatConversation))).all()) == 1

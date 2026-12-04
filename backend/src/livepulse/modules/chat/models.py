@@ -23,7 +23,9 @@ from sqlalchemy import (
 from ...shared.db import Base
 
 PK_BIG = BigInteger().with_variant(Integer, 'sqlite')
-CHANNEL_KINDS = ('simulator', 'whatsapp_mirror', 'whatsapp_cloud')
+CHANNEL_KINDS = ('simulator', 'whatsapp_mirror', 'whatsapp_cloud', 'messenger', 'instagram')
+# Channels shown in the inbox. WhatsApp ones identify the person by phone, the others by `contact_ref`.
+DM_CHANNELS = ('messenger', 'instagram')
 
 
 class ChatChannel(Base):
@@ -37,7 +39,7 @@ class ChatChannel(Base):
     created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
 
     __table_args__ = (
-        CheckConstraint("kind IN ('simulator','whatsapp_mirror','whatsapp_cloud')",
+        CheckConstraint("kind IN ('simulator','whatsapp_mirror','whatsapp_cloud','messenger','instagram')",
                         name='ck_chat_channels_kind'),
         CheckConstraint("status IN ('active','disabled')", name='ck_chat_channels_status'),
     )
@@ -47,7 +49,8 @@ class ChatConversation(Base):
     __tablename__ = 'chat_conversations'
     id = Column(PK_BIG, primary_key=True, autoincrement=True)
     channel_id = Column(String(32), ForeignKey('chat_channels.id'), nullable=False)
-    phone = Column(String(20), nullable=False)               # E.164
+    phone = Column(String(20))                               # E.164; empty for Messenger / Instagram
+    contact_ref = Column(String(64))                         # the person's id on Messenger / Instagram
     contact_name = Column(String(128))
     registry_id = Column(PK_BIG)                             # phone_registry.id when it is known
     advisor_id = Column(String(64))
@@ -72,6 +75,7 @@ class ChatConversation(Base):
 
     __table_args__ = (
         UniqueConstraint('channel_id', 'phone', name='uq_chat_conversation_phone'),
+        UniqueConstraint('channel_id', 'contact_ref', name='uq_chat_conversation_ref'),
         Index('ix_chat_conversations_last', 'last_message_at'),
         Index('ix_chat_conversations_site', 'site_id'),
     )

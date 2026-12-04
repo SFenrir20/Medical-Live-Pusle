@@ -24,14 +24,20 @@ from sqlalchemy.orm import aliased
 
 from ...shared.db import get_session
 from ..analytics.models import MonitorState, UserRole
-from ..chat.models import ChatConversation, ChatMessage
+from ..chat import dm, meta_graph
+from ..chat.models import DM_CHANNELS, ChatConversation, ChatMessage
 from ..chat.service import aware
 from ..crm.sites import site_ids_of, visible_to
 from ..identity.roles import permissions_of
 from ..social_live.contacts import claim
 from ..social_live.models import CapturedPhone, Live, PhoneRegistry
 from ..social_live.security import require_scope
-from . import gateway, service
+from . import cloud_api, cloud_send, gateway, service
+from .models import WaTemplate
+
+INBOX_CHANNELS = (service.CHANNEL, *DM_CHANNELS)
+WHATSAPP_ONLY = 'Esto solo está disponible en conversaciones de WhatsApp.'
+
 
 router = APIRouter(prefix='/api/whatsapp', tags=['WhatsApp mirror'])
 reader = require_scope('wa:read')
@@ -71,7 +77,7 @@ def message_item(message):
 
 async def access(session, conversation_id, who, *, own=False):
     conversation = await session.get(ChatConversation, conversation_id, with_for_update=own)
-    if not conversation or conversation.channel_id != service.CHANNEL:
+    if not conversation or conversation.channel_id not in INBOX_CHANNELS:
         raise HTTPException(404, 'Conversación no encontrada.')
     registry = await service.registry_for(session, conversation, lock=own)
     owner = registry.advisor_id if registry else conversation.advisor_id
@@ -92,10 +98,13 @@ async def status(response: Response, who=Depends(reader), session=Depends(get_se
     try:
         result = await gateway.call('/status')
     except gateway.GatewayUnavailable as exc:
-        return {'state': 'unavailable', 'detail': str(exc)}
+        return {'state': 'unavailable', 'detail': str(exc), 'dm': meta_graph.configured(),
+                'cloud': cloud_api.ready()}
     if not can(who, 'wa:manage'):
         result.pop('qr', None)
     heartbeat = await session.get(MonitorState, 'whatsapp-worker')
+    result['dm'] = meta_graph.configured()
+    result['cloud'] = cloud_api.ready()
     result['sync_at'] = aware(heartbeat.observed_at) if heartbeat else None
     result['sync_ok'] = bool(heartbeat and (service.now() - aware(heartbeat.observed_at)).total_seconds() < 90)
     return result
@@ -115,7 +124,7 @@ async def conversations(q: str = Query('', max_length=100), offset: int = Query(
                         who=Depends(reader), session=Depends(get_session)):
     query = select(ChatConversation, PhoneRegistry).outerjoin(
         PhoneRegistry, PhoneRegistry.phone == ChatConversation.phone).where(
-        ChatConversation.channel_id == service.CHANNEL)
+        ChatConversation.channel_id.in_(INBOX_CHANNELS))
     owner = case((PhoneRegistry.id.is_not(None), PhoneRegistry.advisor_id), else_=ChatConversation.advisor_id)
     if not can(who, 'wa:read_all'):
         query = query.where(visible_to(who['user_id'], owner))
@@ -170,6 +179,8 @@ async def recover_history(conversation_id: int, body: HistoryRequest,
     anchor = await session.scalar(select(ChatMessage).where(
         ChatMessage.conversation_id == conversation.id, ChatMessage.external_id.is_not(None))
         .order_by(ChatMessage.created_at.desc(), ChatMessage.id.desc()).limit(1))
+    if conversation.channel_id != service.CHANNEL:
+        raise HTTPException(409, 'Pedir mensajes anteriores solo existe en WhatsApp.')
     if not anchor:
         raise HTTPException(409, 'Se necesita al menos un mensaje de WhatsApp en este chat para pedir anteriores.')
     try:
@@ -246,6 +257,13 @@ async def send(conversation_id: int, body: Outgoing, who=Depends(sender), sessio
     conversation, _ = await access(session, conversation_id, who, own=True)
     if not body.text.strip():
         raise HTTPException(422, 'Escribe un mensaje.')
+    if conversation.channel_id != service.CHANNEL:
+        message = await dm.send_dm(session, conversation, who['user_id'], str(body.request_id), body.text.strip())
+        return message_item(message)
+    if cloud_api.sending_via_cloud():
+        message = await cloud_send.send(session, conversation, who['user_id'], str(body.request_id),
+                                        text=body.text.strip())
+        return message_item(message)
     message = await service.queue_message(session, conversation, who['user_id'], str(body.request_id), body.text.strip())
     await session.commit()
     return message_item(message)
@@ -350,6 +368,10 @@ async def send_image(conversation_id: int, request_id: Annotated[UUID, Form()],
                      text: Annotated[str, Form(max_length=4000)] = '',
                      who=Depends(sender), session=Depends(get_session)):
     conversation, _ = await access(session, conversation_id, who, own=True)
+    if conversation.channel_id != service.CHANNEL:
+        raise HTTPException(409, WHATSAPP_ONLY)
+    if cloud_api.sending_via_cloud():
+        raise HTTPException(409, 'Por la API oficial se envía texto y plantillas; las imágenes llegan después.')
     content = await file.read(MAX_IMAGE + 1)
     if len(content) > MAX_IMAGE:
         raise HTTPException(413, 'La imagen supera los 8 MB.')
@@ -371,4 +393,52 @@ async def send_image(conversation_id: int, request_id: Annotated[UUID, Form()],
     message = await service.queue_message(session, conversation, who['user_id'], str(request_id),
                                            text.strip(), media_id=stored['media_id'])
     await session.commit()
+    return message_item(message)
+
+
+# ---- templates of the official API -----------------------------------------------------------------------------
+
+def template_item(t: WaTemplate) -> dict:
+    return {'id': t.id, 'name': t.name, 'language': t.language, 'category': t.category,
+            'status': t.status, 'body': t.body, 'variables': t.variables}
+
+
+@router.get('/templates')
+async def templates(who=Depends(reader), session=Depends(get_session)):
+    rows = (await session.scalars(select(WaTemplate).where(WaTemplate.status != 'DELETED')
+                                  .order_by(WaTemplate.name, WaTemplate.language))).all()
+    return {'items': [template_item(t) for t in rows], 'cloud': cloud_api.ready()}
+
+
+@router.post('/templates/sync')
+async def sync_templates(who=Depends(manager), session=Depends(get_session)):
+    """Read the templates (and their approval status) from Meta. Supervisors and admin."""
+    try:
+        return await cloud_send.sync_templates(session)
+    except cloud_api.CloudError as exc:
+        raise HTTPException(502 if not exc.definitive else 409, exc.message) from None
+
+
+class TemplateOut(BaseModel):
+    request_id: UUID
+    template_id: str = Field(min_length=1, max_length=64)
+    variables: list[Annotated[str, Field(max_length=200)]] = Field(default_factory=list, max_length=20)
+
+
+@router.post('/conversations/{conversation_id}/template', status_code=202)
+async def send_template(conversation_id: int, body: TemplateOut, who=Depends(sender),
+                        session=Depends(get_session)):
+    """Start (or restart, after 24 hours) a conversation with an approved template."""
+    conversation, _ = await access(session, conversation_id, who, own=True)
+    if conversation.channel_id != service.CHANNEL or not cloud_api.sending_via_cloud():
+        raise HTTPException(409, 'Las plantillas solo existen cuando se envía por la API oficial de WhatsApp.')
+    template = await session.get(WaTemplate, body.template_id)
+    if template is None or template.status != 'APPROVED':
+        raise HTTPException(409, 'Esa plantilla no está aprobada por Meta.')
+    variables = [v.strip() for v in body.variables]
+    if len(variables) != template.variables or any(not v for v in variables):
+        raise HTTPException(422, f'La plantilla necesita {template.variables} variable(s), todas con texto.')
+    message = await cloud_send.send(session, conversation, who['user_id'], str(body.request_id), template={
+        'name': template.name, 'language': template.language, 'variables': variables,
+        'body': cloud_api.fill(template.body, variables)})
     return message_item(message)

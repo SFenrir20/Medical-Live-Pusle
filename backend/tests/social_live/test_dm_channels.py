@@ -1,0 +1,154 @@
+"""Messenger and Instagram direct messages: signed delivery to the same webhook, conversations
+identified by the person's platform id (no phone), shared inbox/CRM/funnels, read-only for now."""
+import hashlib
+import hmac
+import json
+from uuid import uuid4
+
+import pytest
+from fastapi import HTTPException
+from sqlalchemy import select
+
+from livepulse.modules.chat.models import ChatConversation, ChatMessage
+from livepulse.modules.whatsapp import gateway, service
+from livepulse.shared import auth as clerk
+from livepulse.shared.config import settings
+
+URL = '/api/whatsapp-cloud/webhook'
+SECRET = 'app-secret-123'
+CRM, WA = '/api/crm', '/api/whatsapp'
+PERSON, PAGE = '6012345678901234', '1098765432101234'
+
+
+@pytest.fixture
+def meta(monkeypatch):
+    monkeypatch.setattr(settings, 'wa_cloud_app_secret', SECRET)
+    monkeypatch.setattr(settings, 'wa_cloud_verify_token', 'x')
+    monkeypatch.setattr(clerk, 'clerk_configured', lambda: True)
+    roles = {'ana': 'agente_ventas', 'sup': 'supervisor'}
+
+    def verify(token):
+        if token not in roles:
+            raise HTTPException(401)
+        return {'id': token, 'role': roles[token]}
+
+    monkeypatch.setattr(clerk, 'verify_token', verify)
+
+
+def auth(user):
+    return {'Authorization': f'Bearer {user}'}
+
+
+def delivery(obj, messaging):
+    body = json.dumps({'object': obj, 'entry': [{'id': PAGE, 'time': 1, 'messaging': messaging}]}).encode()
+    digest = hmac.new(SECRET.encode(), body, hashlib.sha256).hexdigest()
+    return body, {'X-Hub-Signature-256': f'sha256={digest}', 'Content-Type': 'application/json'}
+
+
+def inbound(text='Hola, ¿tienen citas?', mid='m_AAA', ts=1_800_000_000_000, **message):
+    return {'sender': {'id': PERSON}, 'recipient': {'id': PAGE}, 'timestamp': ts,
+            'message': {'mid': mid, **({'text': text} if text else {}), **message}}
+
+
+async def send(client, obj, *messaging):
+    body, headers = delivery(obj, list(messaging))
+    return await client.post(URL, content=body, headers=headers)
+
+
+async def listed(client, user='sup'):
+    return (await client.get(f'{CRM}/conversations', headers=auth(user))).json()['items']
+
+
+async def test_a_messenger_message_becomes_a_conversation_without_a_phone(env, meta):
+    client, factory = env
+    first = await send(client, 'page', inbound())
+    assert first.status_code == 200 and first.json() == {'received': 1}
+    assert (await send(client, 'page', inbound())).json() == {'received': 0}          # Meta delivers it again
+    (item,) = await listed(client)
+    assert (item['channel'], item['phone'], item['contact_ref'], item['unread']) == (
+        'messenger', None, PERSON, 1)
+    assert item['last']['body'] == 'Hola, ¿tienen citas?' and item['waiting'] is True
+    thread = (await client.get(f'{WA}/conversations/{item["id"]}', headers=auth('sup'))).json()
+    assert [m['body'] for m in thread['messages']] == ['Hola, ¿tienen citas?']
+    async with factory() as s:
+        assert len((await s.scalars(select(ChatMessage))).all()) == 1
+
+
+async def test_instagram_is_a_separate_channel_and_page_echoes_join_the_same_conversation(env, meta):
+    client, factory = env
+    await send(client, 'instagram', inbound(mid='ig_1'))
+    echo = {'sender': {'id': PAGE}, 'recipient': {'id': PERSON}, 'timestamp': 1_800_000_060_000,
+            'message': {'mid': 'ig_2', 'text': 'Claro, ¿qué día?', 'is_echo': True}}
+    await send(client, 'instagram', echo)
+    await send(client, 'page', inbound(mid='m_9', text='Mismo id en otra plataforma'))
+    items = {i['channel']: i for i in await listed(client)}
+    assert set(items) == {'instagram', 'messenger'}                      # same id, two platforms, two chats
+    thread = (await client.get(f'{WA}/conversations/{items["instagram"]["id"]}', headers=auth('sup'))).json()
+    assert [(m['direction'], m['body']) for m in thread['messages']] == [
+        ('in', 'Hola, ¿tienen citas?'), ('out', 'Claro, ¿qué día?')]
+    assert items['instagram']['waiting'] is False
+
+
+async def test_attachments_and_noise(env, meta):
+    client, factory = env
+    photo = inbound(text='', mid='m_img', attachments=[{'type': 'image', 'payload': {'url': 'https://x/y.jpg'}}])
+    reaction = {'sender': {'id': PERSON}, 'recipient': {'id': PAGE}, 'timestamp': 1,
+                'reaction': {'mid': 'm_img', 'action': 'react'}}
+    read = {'sender': {'id': PERSON}, 'recipient': {'id': PAGE}, 'timestamp': 1, 'read': {'watermark': 1}}
+    bad = inbound(mid='m_bad')
+    bad['sender'] = {'id': 'has spaces!'}
+    assert (await send(client, 'page', photo, reaction, read, bad)).json() == {'received': 1}
+    async with factory() as s:
+        (message,) = (await s.scalars(select(ChatMessage))).all()
+    assert message.body == '[Imagen: consultar en el teléfono]'
+
+
+async def test_an_unsigned_delivery_is_refused(env, meta):
+    client, factory = env
+    body, _ = delivery('page', [inbound()])
+    assert (await client.post(URL, content=body, headers={'X-Hub-Signature-256': 'sha256=00'})).status_code == 403
+    async with factory() as s:
+        assert (await s.scalars(select(ChatConversation))).all() == []
+
+
+async def test_the_team_can_take_stage_and_note_them_but_not_answer_yet(env, meta):
+    client, _ = env
+    await send(client, 'page', inbound())
+    (item,) = await listed(client, 'ana')                                  # free: every agent sees it
+    conversation = item['id']
+    assert (await client.post(f'{WA}/conversations/{conversation}/claim', headers=auth('ana'))).status_code == 200
+    patched = await client.patch(f'{CRM}/conversations/{conversation}', headers=auth('ana'),
+                                 json={'stage': 'contacted', 'tags': ['Instagram']})
+    assert patched.status_code == 200 and patched.json()['stage'] == 'contacted'
+    assert (await client.post(f'{CRM}/conversations/{conversation}/notes', headers=auth('ana'),
+                              json={'body': 'Pregunta por precios'})).status_code == 201
+    blocked = await client.post(f'{WA}/conversations/{conversation}/messages', headers=auth('ana'),
+                                json={'request_id': str(uuid4()), 'text': 'hola'})
+    assert blocked.status_code == 409 and 'no está configurado' in blocked.json()['detail']
+    assert (await client.post(f'{CRM}/conversations/{conversation}/scheduled', headers=auth('ana'),
+                              json={'text': 'hola', 'send_at': '2099-01-01T10:00:00-05:00'})).status_code == 409
+    assert (await client.put(f'{CRM}/conversations/{conversation}/consent', headers=auth('ana'),
+                             json={'status': 'granted'})).status_code == 409
+    detail = (await client.get(f'{CRM}/conversations/{conversation}', headers=auth('ana'))).json()
+    assert detail['consent'] == 'unknown' and detail['channel'] == 'messenger'
+
+
+async def test_they_appear_in_the_funnel_board_but_not_in_the_phone_contacts_table(env, meta):
+    client, _ = env
+    await send(client, 'instagram', inbound())
+    pipes = (await client.get(f'{CRM}/pipelines', headers=auth('sup'))).json()['items']
+    board = (await client.get(f'{CRM}/pipelines/{pipes[0]["id"]}/board', headers=auth('sup'))).json()
+    assert board['total'] == 1 and board['stages'][0]['cards'][0]['channel'] == 'instagram'
+    contacts = (await client.get(f'{CRM}/contacts', headers=auth('sup'))).json()
+    assert contacts['items'] == []
+
+
+async def test_the_whatsapp_media_recovery_ignores_them(env, meta, monkeypatch):
+    client, factory = env
+    await send(client, 'page', inbound(text='', mid='m_img', attachments=[{'type': 'audio'}]))
+
+    async def boom(*args, **kwargs):
+        raise AssertionError('the WhatsApp connector must not be asked about a Messenger message')
+
+    monkeypatch.setattr(gateway, 'call', boom)
+    assert await service.adopt_old_media(factory) == 0
