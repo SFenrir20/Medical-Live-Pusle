@@ -69,7 +69,7 @@ def visible_conversations(who):
     """Conversations of the WhatsApp channel this person may see, with their contact (if any)."""
     query = select(ChatConversation, PhoneRegistry).outerjoin(
         PhoneRegistry, PhoneRegistry.phone == ChatConversation.phone).where(
-        ChatConversation.channel_id == wa.CHANNEL)
+        ChatConversation.channel_id.in_(wa_api.INBOX_CHANNELS))
     if 'wa:read_all' not in perms(who):
         query = query.where(sites.visible_to(who['user_id'], owner_expr()))
     return query
@@ -103,7 +103,7 @@ def message_preview(message) -> dict | None:
 async def build_items(session, rows, who) -> list[dict]:
     """One batch of lookups for a page of conversations (no query per row)."""
     ids = [c.id for c, _ in rows]
-    phones = [c.phone for c, _ in rows]
+    phones = [c.phone for c, _ in rows if c.phone]
     last: dict[int, ChatMessage] = {}
     consent, opted, lives = {}, set(), {}
     if ids:
@@ -131,6 +131,8 @@ async def build_items(session, rows, who) -> list[dict]:
         status = consent.get(conversation.phone, 'unknown')
         items.append({
             'id': conversation.id, 'phone': conversation.phone,
+            'channel': 'whatsapp' if conversation.channel_id == wa.CHANNEL else conversation.channel_id,
+            'contact_ref': conversation.contact_ref,
             'name': conversation.contact_name or (registry.first_username if registry else None),
             'registry_id': registry.id if registry else None,
             'advisor_id': owner, 'advisor_name': names.get(owner) if owner else None,
@@ -213,7 +215,7 @@ async def detail_of(session, conversation, registry, who) -> dict:
         ChatScheduled.conversation_id == conversation.id, ChatScheduled.status != 'cancelled')
         .order_by(ChatScheduled.send_at.desc()).limit(30))).all()
     names = await names_of(session, {n.author_id for n in notes} | {s.author_id for s in scheduled})
-    consent = await session.get(ChatConsent, conversation.phone)
+    consent = await session.get(ChatConsent, conversation.phone) if conversation.phone else None
     return {**item,
             'notes': [{'id': n.id, 'body': n.body, 'author_id': n.author_id,
                        'author_name': names.get(n.author_id, n.author_id),
@@ -347,6 +349,8 @@ async def schedule(conversation_id: int, body: ScheduleIn, who=Depends(reader),
     if 'wa:send' not in perms(who):
         raise HTTPException(403, 'Tu rol no puede enviar mensajes.')
     conversation, registry = await wa_api.access(session, conversation_id, who, own=True)
+    if conversation.channel_id != wa.CHANNEL:
+        raise HTTPException(409, wa_api.WHATSAPP_ONLY)
     send_at = body.send_at if body.send_at.tzinfo else body.send_at.replace(tzinfo=LIMA)
     now = utcnow()
     if not now + timedelta(seconds=30) <= send_at <= now + timedelta(days=30):
@@ -386,6 +390,8 @@ async def consent(conversation_id: int, body: ConsentIn, who=Depends(reader),
     """Whether the person agreed to receive WhatsApp messages. Revoking also puts her on the
     opt-out list, so no bot or campaign writes to her again."""
     conversation, registry = await writable(session, conversation_id, who)
+    if not conversation.phone:
+        raise HTTPException(409, 'El consentimiento de WhatsApp no aplica a esta conversación.')
     opted = await session.get(OptOut, conversation.phone)
     if body.status == 'granted' and opted is not None:
         raise HTTPException(409, 'La persona pidió no recibir mensajes: no se puede marcar como '
@@ -589,7 +595,7 @@ async def summary(who=Depends(reader), session=Depends(get_session)):
     ready = select(func.count()).select_from(ChatConsent).where(
         ChatConsent.status == 'granted', ~ChatConsent.phone.in_(opted))
     in_chat = select(func.count()).select_from(ChatConversation).where(
-        ChatConversation.channel_id == wa.CHANNEL, ChatConversation.archived.is_(False))
+        ChatConversation.channel_id.in_(wa_api.INBOX_CHANNELS), ChatConversation.archived.is_(False))
     if 'wa:read_all' not in perms(who):
         in_chat = in_chat.where(sites.visible_to(who['user_id'], ChatConversation.advisor_id))
     result = {'contacts': contacts_total, 'ready_for_whatsapp': await session.scalar(ready) or 0,

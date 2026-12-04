@@ -9,6 +9,7 @@ from fastapi import HTTPException
 from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 
+from ...shared.config import settings
 from ..analytics.models import MonitorState
 from ..chat import hooks
 from ..chat.models import ChatChannel, ChatConversation, ChatMessage
@@ -115,12 +116,18 @@ def validate_event(event):
     return parse_time(event.get('at'))
 
 
+def wanted_kind() -> str:
+    return 'whatsapp_cloud' if settings.wa_send_via == 'cloud' else 'whatsapp_mirror'
+
+
 async def ensure_channel(session):
     channel = await session.get(ChatChannel, CHANNEL)
+    if channel is not None and channel.kind != wanted_kind():
+        channel.kind = wanted_kind()      # the policy (24 h window, templates, caps) follows the sender
     if channel is None:
         try:
             async with session.begin_nested():
-                session.add(ChatChannel(id=CHANNEL, kind='whatsapp_mirror', name='WhatsApp principal',
+                session.add(ChatChannel(id=CHANNEL, kind=wanted_kind(), name='WhatsApp principal',
                                         status='active', policy={}))
                 await session.flush()
         except IntegrityError:
@@ -128,6 +135,8 @@ async def ensure_channel(session):
 
 
 async def registry_for(session, conversation, *, lock=False):
+    if not conversation.phone:
+        return None                      # Messenger / Instagram: no phone, no LIVE contact
     query = select(PhoneRegistry).where(PhoneRegistry.phone == conversation.phone)
     if lock:
         query = query.with_for_update()
@@ -307,7 +316,8 @@ async def adopt_old_media(factory) -> int:
     async with factory() as session:
         rows = (await session.execute(select(ChatMessage.id, ChatMessage.external_id, ChatConversation.phone)
             .join(ChatConversation, ChatConversation.id == ChatMessage.conversation_id).where(
-            ChatMessage.media_id.is_(None), ChatMessage.media_kind.is_(None),
+            ChatConversation.channel_id == CHANNEL, ChatMessage.media_id.is_(None),
+            ChatMessage.media_kind.is_(None),
             ChatMessage.external_id.is_not(None), ChatMessage.created_at >= since,
             or_(*[ChatMessage.body.like(f'[{label}: consultar en el teléfono]%') for label in PLACEHOLDERS]))
             .order_by(ChatMessage.id.desc()).limit(ADOPT_BATCH))).all()
@@ -334,9 +344,25 @@ async def adopt_old_media(factory) -> int:
     return done
 
 
+async def cloud_outbox(payload: dict) -> dict:
+    """A queued message (a scheduled one, say) leaving through the official API: the same answer shape
+    as the connector's, plus "blocked" for what Meta refuses for good."""
+    from . import cloud_api
+    if payload.get('media_id'):
+        return {'state': 'blocked', 'error': 'Por la API oficial por ahora se envía solo texto.'}
+    try:
+        return {'state': 'sent', 'external_id': await cloud_api.send_text(payload['phone'], payload['text']),
+                'at': datetime.now(timezone.utc).isoformat()}
+    except cloud_api.CloudError as exc:
+        if exc.definitive:
+            return {'state': 'blocked', 'error': exc.message}
+        return {'state': 'unknown'}
+
+
 async def tick(factory):
     # Exactly one worker per gateway. Database event commit precedes gateway acknowledgment.
-    events = await gateway.call('/events')
+    # With the official API as the sender the linked device is retired: nothing to read from it.
+    events = [] if settings.wa_send_via == 'cloud' else await gateway.call('/events')
     for event in events:
         try:
             async with factory() as session, session.begin():
@@ -376,7 +402,7 @@ async def tick(factory):
             if message.media_id:
                 payload['media_id'] = message.media_id
         # Timeout: retain "sending" and query the SAME request id next tick, never a new send.
-        result = await gateway.call('/send', payload)
+        result = await (cloud_outbox(payload) if settings.wa_send_via == 'cloud' else gateway.call('/send', payload))
         async with factory() as session, session.begin():
             message = await session.get(ChatMessage, message_id, with_for_update=True)
             if message.status in ('sent', 'delivered', 'read'):
@@ -384,6 +410,9 @@ async def tick(factory):
             if result['state'] == 'offline':
                 message.status = 'queued'
                 break
+            if result['state'] == 'blocked':
+                message.status, message.error = 'blocked', result['error']
+                continue
             message.external_id = result.get('external_id')
             message.status = result['state'] if result['state'] in ('sent', 'unknown') else 'unknown'
             if message.status == 'sent':

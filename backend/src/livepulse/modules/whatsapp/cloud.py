@@ -22,10 +22,14 @@ from uuid import NAMESPACE_URL, uuid5
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import PlainTextResponse
+from sqlalchemy import select
 
 from ...shared.config import settings
 from ...shared.db import get_session
-from . import service
+from ..chat import dm
+from ..chat.models import ChatMessage
+from . import cloud_api, service
+from .models import WaTemplate
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix='/api/whatsapp-cloud', tags=['whatsapp-cloud'])
@@ -71,6 +75,31 @@ def text_of(message: dict) -> str:
     return '[Mensaje no textual: consultar en el teléfono]'
 
 
+def failures_of(payload: dict) -> list[tuple[str, int | None]]:
+    """Messages Meta accepted but could not deliver (reported later, by status)."""
+    out = []
+    for entry in payload.get('entry') or []:
+        for change in entry.get('changes') or []:
+            for status in (change.get('value') or {}).get('statuses') or []:
+                if status.get('status') == 'failed' and status.get('id'):
+                    code = ((status.get('errors') or [{}])[0]).get('code')
+                    out.append((status['id'], code if isinstance(code, int) else None))
+    return out
+
+
+def template_updates_of(payload: dict) -> list[tuple[str, str]]:
+    """(template id, new status) when Meta approves, rejects or pauses a template."""
+    out = []
+    for entry in payload.get('entry') or []:
+        for change in entry.get('changes') or []:
+            if change.get('field') != 'message_template_status_update':
+                continue
+            value = change.get('value') or {}
+            if value.get('message_template_id') and value.get('event'):
+                out.append((str(value['message_template_id']), str(value['event']).upper()[:20]))
+    return out
+
+
 def events_of(payload: dict) -> list[dict]:
     """Every message and delivery status in a webhook delivery, as mirror events."""
     wanted = settings.wa_cloud_phone_number_id
@@ -99,15 +128,65 @@ def events_of(payload: dict) -> list[dict]:
                 if not wamid or not recipient:
                     continue
                 if state == 'failed':
-                    log.warning('WhatsApp Cloud message failed (id=%s code=%s)', wamid,
-                                ((status.get('errors') or [{}])[0]).get('code'))
-                    continue
+                    continue                                 # handled by failures_of
                 if state not in ('sent', 'delivered', 'read'):
                     continue
                 out.append({'id': event_id('status', wamid, state), 'type': 'receipt',
                             'phone': f'+{recipient}', 'external_id': wamid, 'status': state,
                             'at': stamp(status.get('timestamp')), 'clock': 'provider'})
     return out
+
+
+DM_OBJECTS = {'page': 'messenger', 'instagram': 'instagram'}
+ATTACHMENT_LABEL = {'image': 'Imagen', 'video': 'Video', 'audio': 'Audio', 'file': 'Documento',
+                    'sticker': 'Sticker'}
+
+
+def dm_text(message: dict) -> str:
+    """What a direct message shows. Attachments wait for their download (a later step)."""
+    text = (message.get('text') or '').strip()
+    if text:
+        return text
+    labels = []
+    for attachment in message.get('attachments') or []:
+        label = ATTACHMENT_LABEL.get(attachment.get('type'))
+        labels.append(f'[{label}: consultar en el teléfono]' if label
+                      else '[Mensaje no textual: consultar en el teléfono]')
+    return '\n'.join(labels) or '[Mensaje no textual: consultar en el teléfono]'
+
+
+def dm_events_of(payload: dict) -> list[dict]:
+    """Messages of a Messenger / Instagram delivery. Echoes are what the page itself sent."""
+    out = []
+    for entry in payload.get('entry') or []:
+        for item in entry.get('messaging') or []:
+            message = item.get('message')
+            if not isinstance(message, dict) or not message.get('mid'):
+                continue                                  # reads, deliveries, reactions: not needed yet
+            echo = bool(message.get('is_echo'))
+            person = (item.get('recipient') if echo else item.get('sender')) or {}
+            try:
+                at = datetime.fromtimestamp(int(item['timestamp']) / 1000, tz=timezone.utc)
+            except (KeyError, TypeError, ValueError, OverflowError, OSError):
+                at = datetime.now(timezone.utc)
+            out.append({'ref': person.get('id'), 'message_id': message['mid'], 'text': dm_text(message),
+                        'from_me': echo, 'at': at})
+    return out
+
+
+async def receive_dms(session, kind: str, payload: dict):
+    done = 0
+    for event in dm_events_of(payload):
+        try:
+            async with session.begin_nested():
+                fresh = await dm.ingest_dm(session, kind, **event)
+                if fresh and not event['from_me']:
+                    await dm.learn_name(session, await dm.conversation_for(session, kind, event['ref']))
+                done += fresh
+        except (dm.DmError, ValueError, OverflowError, OSError) as exc:
+            log.warning('Direct message skipped (platform=%s reason=%s)', kind, getattr(exc, 'code', type(exc).__name__))
+    await session.commit()
+    return {'received': done}
 
 
 @router.get('/webhook')
@@ -137,10 +216,23 @@ async def receive(request: Request, session=Depends(get_session)):
         payload = json.loads(body)
     except ValueError:
         raise HTTPException(400, 'JSON no válido.') from None
+    if isinstance(payload, dict) and payload.get('object') in DM_OBJECTS:
+        return await receive_dms(session, DM_OBJECTS[payload['object']], payload)
     if not isinstance(payload, dict) or payload.get('object') != 'whatsapp_business_account':
         return Response(status_code=200)
     done = 0
     await service.ensure_channel(session)
+    for template_id, state in template_updates_of(payload):
+        row = await session.get(WaTemplate, template_id)
+        if row is not None:
+            row.status = state
+    for wamid, code in failures_of(payload):
+        message = await session.scalar(select(ChatMessage).where(ChatMessage.external_id == wamid,
+                                                                 ChatMessage.direction == 'out'))
+        if message is not None:
+            message.status = 'blocked'
+            message.error = cloud_api.explain(400, {'error': {'code': code}}).message
+        log.warning('WhatsApp Cloud message failed (code=%s)', code)
     for event in events_of(payload):
         try:
             async with session.begin_nested():

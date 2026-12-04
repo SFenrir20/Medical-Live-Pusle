@@ -1,7 +1,7 @@
 import { FormEvent, ReactNode, useEffect, useState } from "react";
 import { Search, X } from "lucide-react";
 import { chatApi, type ConversationItem, problem } from "@/features/chats/api";
-import { nice } from "@/features/chats/format";
+import { nice, CHANNEL_LABEL, displayName } from "@/features/chats/format";
 import { funnelApi, type FunnelStage, type Template } from "./api";
 
 export function Modal({
@@ -217,11 +217,10 @@ export function AddChatsDialog({
           {items.map((item) => (
             <li key={item.id} className="flex items-center gap-3 px-3 py-2.5">
               <span className="min-w-0 flex-1">
-                <span className="block truncate text-sm font-semibold">
-                  {item.name || nice(item.phone)}
-                </span>
+                <span className="block truncate text-sm font-semibold">{displayName(item)}</span>
                 <span className="block truncate text-xs text-muted">
-                  {nice(item.phone)} · {item.is_mine ? "Tuyo" : item.advisor_name || "Sin asignar"}
+                  {nice(item.phone) || CHANNEL_LABEL[item.channel ?? "whatsapp"]} ·{" "}
+                  {item.is_mine ? "Tuyo" : item.advisor_name || "Sin asignar"}
                 </span>
               </span>
               <button

@@ -14,8 +14,8 @@ import {
 import type { ConversationItem, Counts, Scope } from "./api";
 import {
   ago,
+  displayName,
   initials,
-  nice,
   previewOf,
   shortTime,
   stageOf,
@@ -37,11 +37,13 @@ export function Avatar({
   phone,
   size = "size-11",
   badge = true,
+  channel = "whatsapp",
 }: {
   name: string | null;
-  phone: string;
+  phone: string | null;
   size?: string;
   badge?: boolean;
+  channel?: "whatsapp" | "messenger" | "instagram";
 }) {
   return (
     <span
@@ -49,7 +51,16 @@ export function Avatar({
     >
       {initials(name, phone)}
       {badge && (
-        <span className="absolute -bottom-0.5 -right-0.5 grid size-4 place-items-center rounded-full border-2 border-white bg-[#25d366]">
+        <span
+          title={channel}
+          className={`absolute -bottom-0.5 -right-0.5 grid size-4 place-items-center rounded-full border-2 border-white ${
+            channel === "instagram"
+              ? "bg-gradient-to-tr from-[#f9a825] via-[#e1306c] to-[#7b3fe4]"
+              : channel === "messenger"
+                ? "bg-[#0084ff]"
+                : "bg-[#25d366]"
+          }`}
+        >
           <svg viewBox="0 0 24 24" className="size-2.5 fill-white" aria-hidden>
             <path d="M12 2a10 10 0 0 0-8.6 15L2 22l5.2-1.4A10 10 0 1 0 12 2z" />
           </svg>
@@ -114,13 +125,13 @@ const Row = memo(function Row({
           active ? "border-l-primary bg-primary-soft" : "border-l-transparent hover:bg-slate-50"
         }`}
       >
-        <Avatar name={c.name} phone={c.phone} size="size-12" />
+        <Avatar name={c.name} phone={c.phone} size="size-12" channel={c.channel} />
         <span className="min-w-0 flex-1">
           <span className="flex items-baseline justify-between gap-2">
             <span
               className={`truncate text-[14.5px] text-[#111b21] ${unread ? "font-bold" : "font-medium"}`}
             >
-              {c.name || nice(c.phone)}
+              {displayName(c)}
             </span>
             <span
               className={`shrink-0 text-xs ${unread ? "font-semibold text-[#00a884]" : "text-muted"}`}

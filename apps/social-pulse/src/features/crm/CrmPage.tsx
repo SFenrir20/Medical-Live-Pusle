@@ -207,7 +207,7 @@ function Contacts({ mayAssign }: { mayAssign: boolean }) {
                   </td>
                   <td className="px-2 py-3 text-right">
                     <a
-                      href={`/whatsapp?phone=${encodeURIComponent(r.phone)}`}
+                      href={`/whatsapp?phone=${encodeURIComponent(r.phone ?? "")}`}
                       className="rounded-xl border border-line px-3 py-1.5 text-xs font-bold text-primary hover:bg-primary-soft"
                     >
                       Abrir chat

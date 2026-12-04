@@ -182,6 +182,9 @@ def channel_item(channel: ChatChannel) -> dict:
 async def overview(who=Depends(reader), session=Depends(get_session)):
     from ..chat.service import ensure_simulator
     await ensure_simulator(session)
+    from ..whatsapp import service as whatsapp
+    if await session.get(ChatChannel, whatsapp.CHANNEL) is not None:
+        await whatsapp.ensure_channel(session)       # its kind follows who sends (mirror / official API)
     await session.commit()
     channels = (await session.scalars(select(ChatChannel).order_by(ChatChannel.id))).all()
     agent = await ai.get_agent(session)
@@ -573,8 +576,12 @@ class AudienceIn(BaseModel):
 class BroadcastIn(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     channel_id: str
-    body: str = Field(min_length=1, max_length=1000)
+    body: str = Field(default='', max_length=1000)
     audience: dict = Field(default_factory=dict)
+    # Official API only: an approved template and the text of each {{n}} (may use {{nombre}}).
+    template_name: str | None = Field(default=None, max_length=200)
+    template_language: str | None = Field(default=None, max_length=16)
+    template_variables: list[str] = Field(default_factory=list, max_length=20)
 
 
 def broadcast_item(b: Broadcast) -> dict:
@@ -583,7 +590,8 @@ def broadcast_item(b: Broadcast) -> dict:
             'scheduled_at': iso(b.scheduled_at), 'total': b.total, 'sent': b.sent,
             'failed': b.failed, 'skipped': b.skipped, 'created_by': b.created_by,
             'created_at': iso(b.created_at), 'started_at': iso(b.started_at),
-            'finished_at': iso(b.finished_at)}
+            'finished_at': iso(b.finished_at), 'template_name': b.template_name,
+            'template_language': b.template_language, 'template_variables': b.template_variables}
 
 
 @router.get('/broadcasts')
@@ -605,7 +613,9 @@ async def create_broadcast(body: BroadcastIn, who=Depends(manager),
                            session=Depends(get_session)):
     try:
         broadcast = await broadcasts.create(session, who['user_id'], body.name, body.channel_id,
-                                            body.body, body.audience)
+                                            body.body, body.audience,
+                                            {'name': body.template_name, 'language': body.template_language,
+                                             'variables': body.template_variables} if body.template_name else None)
     except (ValueError, TypeError) as problem:
         raise HTTPException(422, str(problem)) from None
     audit(session, who, 'create', 'broadcast', broadcast.id, {'total': broadcast.total})

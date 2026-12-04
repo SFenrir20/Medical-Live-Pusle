@@ -12,7 +12,7 @@ from sqlalchemy.exc import IntegrityError
 
 from ...shared.config import settings
 from . import hooks
-from .channels import ChannelUnavailable, adapter_for
+from .channels import ChannelUnavailable, SendRefused, adapter_for
 from .models import ChatChannel, ChatConversation, ChatMessage, OptOut
 from .policy import PolicyViolation, check_outbound
 
@@ -128,8 +128,8 @@ async def receive_message(session, channel_id: str, phone: str, text: str, *,
 
 async def send_message(session, conversation: ChatConversation, text: str, *, author_kind: str,
                        author_id: str | None = None, flow_run_id: int | None = None,
-                       broadcast_id: int | None = None, now: datetime | None = None
-                       ) -> ChatMessage:
+                       broadcast_id: int | None = None, now: datetime | None = None,
+                       template: dict | None = None) -> ChatMessage:
     """Send through the channel adapter. Raises PolicyViolation when the policy blocks it (the
     blocked attempt is stored for the record). Humans pause the bot on this conversation."""
     now = now or utcnow()
@@ -138,10 +138,17 @@ async def send_message(session, conversation: ChatConversation, text: str, *, au
     try:
         await check_outbound(session, channel, conversation, author_kind, now,
                              broadcast=broadcast_id is not None)
-        result = await adapter_for(channel.kind).send(conversation.phone, text)
-    except (PolicyViolation, ChannelUnavailable) as problem:
+        adapter = adapter_for(channel.kind)
+        if template:
+            result = await adapter.send_template(conversation.phone, template['name'],
+                                                 template['language'], template['variables'])
+        else:
+            result = await adapter.send(conversation.phone, text)
+    except (PolicyViolation, ChannelUnavailable, SendRefused) as problem:
         if isinstance(problem, ChannelUnavailable):
             problem = PolicyViolation('channel_unavailable', str(problem), retry=True)
+        elif isinstance(problem, SendRefused):
+            problem = PolicyViolation(problem.code, problem.message, retry=problem.retry)
         if not problem.retry:  # rate limits are transient: do not fill the log with them
             session.add(ChatMessage(conversation_id=conversation.id, direction='out',
                                     author_kind=author_kind, author_id=author_id, body=text,

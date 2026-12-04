@@ -1,7 +1,7 @@
 import { Inbox, MessageCircleWarning, UserCheck, UserX } from "lucide-react";
 import type { ConversationItem, Counts, Scope } from "./api";
 import { Avatar } from "./ConversationList";
-import { ago, nice, previewOf, WAIT_LONG_MINUTES, waitedMinutes } from "./format";
+import { ago, nice, previewOf, WAIT_LONG_MINUTES, waitedMinutes, displayName } from "./format";
 
 const CARDS: { scope: Scope; label: string; hint: string; icon: typeof Inbox; tone: string }[] = [
   {
@@ -94,9 +94,7 @@ export function ChatsHome({
                   >
                     <Avatar name={c.name} phone={c.phone} size="size-10" badge={false} />
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate text-sm font-semibold">
-                        {c.name || nice(c.phone)}
-                      </span>
+                      <span className="block truncate text-sm font-semibold">{displayName(c)}</span>
                       <span className="block truncate text-xs text-muted">
                         {c.last ? previewOf(c.last).text : ""}
                       </span>

@@ -6,9 +6,14 @@ import apiClient from "@/services/api";
 export type Stage = "new" | "contacted" | "qualified" | "discarded";
 export type Consent = "unknown" | "granted" | "revoked";
 
+export type Channel = "whatsapp" | "messenger" | "instagram";
+
 export type ConversationItem = {
   id: number;
-  phone: string;
+  /** Empty for Messenger and Instagram: the person is identified by their id on the platform. */
+  phone: string | null;
+  channel?: Channel;
+  contact_ref?: string | null;
   name: string | null;
   registry_id: number | null;
   advisor_id: string | null;
@@ -127,6 +132,20 @@ export type WaStatus = {
   pending_events?: number;
   recovery_reason?: string | null;
   history_received_at?: string | null;
+  /** Which Messenger / Instagram accounts the server can answer on. */
+  dm?: { messenger: boolean; instagram: boolean };
+  /** WhatsApp official API: is it the sender, and is it configured. */
+  cloud?: { send_via: "mirror" | "cloud"; configured: boolean; templates: boolean };
+};
+
+export type WaTemplate = {
+  id: string;
+  name: string;
+  language: string;
+  category: string;
+  status: string;
+  body: string;
+  variables: number;
 };
 
 export type QuickReply = {
@@ -203,6 +222,16 @@ export const chatApi = {
       })
     ).data;
   },
+
+  templates: () => get<{ items: WaTemplate[]; cloud: WaStatus["cloud"] }>("/whatsapp/templates"),
+  syncTemplates: () =>
+    call<{ synced: number; deleted: number }>("post", "/whatsapp/templates/sync"),
+  sendTemplate: (id: number, request_id: string, template_id: string, variables: string[]) =>
+    call<Message>("post", `/whatsapp/conversations/${id}/template`, {
+      request_id,
+      template_id,
+      variables,
+    }),
 
   conversations: (scope: Scope, q: string, offset: number, signal?: AbortSignal) =>
     get<{ items: ConversationItem[]; has_more: boolean; counts: Counts }>(

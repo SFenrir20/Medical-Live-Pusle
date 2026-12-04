@@ -17,12 +17,15 @@ from sqlalchemy import func, or_, select, update
 from ..chat.models import ChatChannel, OptOut
 from ..chat.policy import PolicyViolation
 from ..chat.service import aware, get_conversation, send_message, utcnow
+from ..whatsapp import cloud_api
+from ..whatsapp.models import WaTemplate
 from .models import Broadcast, BroadcastRecipient
 
 BATCH = 5
 MAX_AUDIENCE = 5000
 HARD_STOP = {'broadcasts_disabled', 'test_only', 'daily_cap', 'channel_disabled',
-             'channel_unavailable'}
+             'channel_unavailable', 'template_unavailable'}
+PER_PERSON = {'send_failed', 'send_unknown'}      # that person only: mark it and go on
 FILTERS = {'statuses', 'live_ids', 'sources', 'captured_from', 'captured_to',
            'exclude_contacted_days', 'phones', 'require_consent'}
 
@@ -82,17 +85,46 @@ async def preview(session, audience: dict, now: datetime | None = None) -> dict:
             'capped': total > MAX_AUDIENCE}
 
 
+async def find_template(session, name: str | None, language: str | None) -> WaTemplate | None:
+    if not name or not language:
+        return None
+    return await session.scalar(select(WaTemplate).where(WaTemplate.name == name, WaTemplate.language == language))
+
+
+def template_message(template: WaTemplate, broadcast: Broadcast, person: str | None) -> dict:
+    """What goes to Meta for one person: the template, one text per {{n}}, and the text as it reads."""
+    variables = [render(v, person) for v in (broadcast.template_variables or [])]
+    return {'name': template.name, 'language': template.language, 'variables': variables,
+            'body': cloud_api.fill(template.body, variables)}
+
+
 async def create(session, actor: str, name: str, channel_id: str, body: str,
-                 audience: dict) -> Broadcast:
+                 audience: dict, template: dict | None = None) -> Broadcast:
     channel = await session.get(ChatChannel, channel_id)
     if channel is None:
         raise ValueError('Canal inexistente.')
     audience = clean_audience(audience)
-    if not body.strip() or len(body) > 1000:
+    chosen = None
+    if channel.kind == 'whatsapp_cloud':
+        # Business-initiated messages on the official API must be an approved template.
+        template = template or {}
+        chosen = await find_template(session, template.get('name'), template.get('language'))
+        if chosen is None or chosen.status != 'APPROVED':
+            raise ValueError('Elige una plantilla aprobada por Meta (sincroniza las plantillas si no aparece).')
+        variables = [str(v).strip()[:200] for v in template.get('variables') or []]
+        if len(variables) != chosen.variables or any(not v for v in variables):
+            raise ValueError(f'La plantilla necesita {chosen.variables} variable(s), todas con texto.')
+        body = chosen.body
+    elif template:
+        raise ValueError('Las plantillas solo existen en la API oficial de WhatsApp.')
+    if not body.strip() or len(body) > 1024:
         raise ValueError('El mensaje debe tener entre 1 y 1000 caracteres.')
     now = utcnow()
     broadcast = Broadcast(name=name.strip()[:120], channel_id=channel_id, body=body.strip(),
-                          audience=audience, status='draft', created_by=actor, created_at=now)
+                          audience=audience, status='draft', created_by=actor, created_at=now,
+                          template_name=chosen.name if chosen else None,
+                          template_language=chosen.language if chosen else None,
+                          template_variables=variables if chosen else None)
     session.add(broadcast)
     await session.flush()
     rows = (await session.execute((await _audience_query(session, audience, now))
@@ -110,9 +142,12 @@ async def test_send(session, broadcast: Broadcast, phone: str, now: datetime | N
     from ..chat.service import normalize
     phone = normalize(phone)
     conversation = await get_conversation(session, broadcast.channel_id, phone)
-    return await send_message(session, conversation, render(broadcast.body, conversation.contact_name),
+    chosen = await find_template(session, broadcast.template_name, broadcast.template_language)
+    message = template_message(chosen, broadcast, conversation.contact_name) if chosen else None
+    return await send_message(session, conversation,
+                              message['body'] if message else render(broadcast.body, conversation.contact_name),
                               author_kind='bot', author_id='broadcast:test',
-                              broadcast_id=broadcast.id, now=now)
+                              broadcast_id=broadcast.id, now=now, template=message)
 
 
 async def start(session, broadcast: Broadcast, confirm_total: int, scheduled_at=None,
@@ -168,18 +203,27 @@ async def tick(factory, now: datetime | None = None) -> int:
             if not batch:
                 broadcast.status, broadcast.finished_at = 'done', now
                 continue
+            chosen = await find_template(session, broadcast.template_name, broadcast.template_language)
+            if broadcast.template_name and (chosen is None or chosen.status != 'APPROVED'):
+                await _pause(broadcast, 'La plantilla ya no está aprobada o desapareció en Meta.')
+                continue
             for recipient in batch:
                 conversation = await get_conversation(session, broadcast.channel_id,
                                                       recipient.phone, recipient.name)
+                message = template_message(chosen, broadcast, conversation.contact_name) if chosen else None
                 try:
                     await send_message(session, conversation,
-                                       render(broadcast.body, conversation.contact_name),
+                                       message['body'] if message else render(broadcast.body, conversation.contact_name),
                                        author_kind='bot', author_id=f'broadcast:{broadcast.id}',
-                                       broadcast_id=broadcast.id, now=now)
+                                       broadcast_id=broadcast.id, now=now, template=message)
                 except PolicyViolation as problem:
                     if problem.code == 'opted_out':
                         recipient.status, recipient.error = 'skipped', problem.code
                         broadcast.skipped += 1
+                        continue
+                    if problem.code in PER_PERSON:
+                        recipient.status, recipient.error = 'failed', problem.message[:200]
+                        broadcast.failed += 1
                         continue
                     if problem.code in HARD_STOP:
                         await _pause(broadcast, problem.message)

@@ -103,6 +103,9 @@ export type Broadcast = {
   failed: number;
   skipped: number;
   created_at: string | null;
+  template_name?: string | null;
+  template_language?: string | null;
+  template_variables?: string[] | null;
   recipients_by_status?: Record<string, number>;
   recipients?: { phone: string; name: string | null; status: string; error: string | null }[];
 };
@@ -190,8 +193,15 @@ export const api = {
       "/automation/broadcasts/preview",
       { audience },
     ),
-  createBroadcast: (body: { name: string; channel_id: string; body: string; audience: object }) =>
-    send<Broadcast>("post", "/automation/broadcasts", body),
+  createBroadcast: (body: {
+    name: string;
+    channel_id: string;
+    body: string;
+    audience: object;
+    template_name?: string;
+    template_language?: string;
+    template_variables?: string[];
+  }) => send<Broadcast>("post", "/automation/broadcasts", body),
   testBroadcast: (id: number, phone: string) =>
     send<{ sent: boolean }>("post", `/automation/broadcasts/${id}/test`, { phone }),
   startBroadcast: (id: number, confirm_total: number) =>

@@ -1,0 +1,181 @@
+"""WhatsApp Cloud API (official, Meta): sending text and approved templates, and reading the templates
+of the account. The token lives only in a server variable and never appears in logs, errors or answers.
+
+Two rules of Meta shape everything here:
+  * free text only inside 24 hours of the person's last message ("customer service window");
+  * outside it (and for every mass message) only an approved template can be sent, and it is billed.
+Templates are created and approved in Meta's WhatsApp Manager; Social Pulse reads them and sends them."""
+import logging
+import re
+from dataclasses import dataclass
+
+import httpx
+
+from ...shared.config import settings
+
+log = logging.getLogger(__name__)
+SEND_TIMEOUT = httpx.Timeout(20, connect=5)
+READ_TIMEOUT = httpx.Timeout(20, connect=5)
+VARIABLE = re.compile(r'\{\{\s*(\d+)\s*\}\}')
+
+
+class CloudError(Exception):
+    """`definitive` = Meta answered and refused; False = unknown whether it was delivered."""
+
+    def __init__(self, message: str, *, definitive: bool, code: int | None = None):
+        super().__init__(message)
+        self.message, self.definitive, self.code = message, definitive, code
+
+
+@dataclass(frozen=True)
+class Credentials:
+    token: str
+    number_id: str
+    waba_id: str
+
+
+def credentials() -> Credentials | None:
+    if not (settings.wa_cloud_token and settings.wa_cloud_phone_number_id):
+        return None
+    return Credentials(settings.wa_cloud_token, settings.wa_cloud_phone_number_id, settings.wa_cloud_waba_id)
+
+
+def sending_via_cloud() -> bool:
+    return settings.wa_send_via == 'cloud'
+
+
+def ready() -> dict:
+    """What the screen needs to know: is the official API the sender, and can it send / list templates."""
+    creds = credentials()
+    return {'send_via': settings.wa_send_via, 'configured': creds is not None,
+            'templates': bool(creds and creds.waba_id)}
+
+
+def url(path: str) -> str:
+    return f'https://graph.facebook.com/{settings.meta_graph_version}/{path}'
+
+
+def explain(status: int, body: dict | None) -> CloudError:
+    """What Meta refused, in words an agent can act on (never the token, never raw payloads)."""
+    if status >= 500:
+        return CloudError('No se pudo confirmar el envío con Meta. Comprueba la conversación antes de '
+                          'reenviar.', definitive=False)
+    error = (body or {}).get('error') or {}
+    code = error.get('code')
+    if code == 190:
+        text = 'El token de acceso venció o no es válido. Un administrador debe generar uno nuevo.'
+    elif code == 131047:
+        text = ('Pasaron más de 24 horas desde el último mensaje de la persona: solo se puede enviar una '
+                'plantilla aprobada.')
+    elif code in (131026,):
+        text = 'La persona no tiene WhatsApp o no puede recibir este mensaje.'
+    elif code in (131048, 131056, 130429, 80007) or status == 429:
+        text = 'Meta está limitando los envíos de este número. Espera un momento.'
+    elif code in (132000, 132001, 132005, 132007, 132012, 132015, 132016):
+        text = 'La plantilla no existe, no está aprobada o sus variables no coinciden.'
+    elif code in (131042, 131045):
+        text = 'Hay un problema con el método de pago o el registro del número en Meta.'
+    elif code == 131049:
+        text = 'Meta no entregó el mensaje para cuidar la experiencia de la persona (muchos mensajes de marketing).'
+    else:
+        text = 'Meta rechazó el mensaje.'
+    return CloudError(text, definitive=True, code=code)
+
+
+async def _post(path: str, payload: dict) -> dict:
+    creds = credentials()
+    if creds is None:
+        raise CloudError('La API oficial de WhatsApp no está configurada en el servidor.', definitive=True)
+    try:
+        async with httpx.AsyncClient(timeout=SEND_TIMEOUT) as client:
+            response = await client.post(url(path), json=payload,
+                                         headers={'Authorization': f'Bearer {creds.token}'})
+    except httpx.HTTPError:
+        raise CloudError('No se pudo confirmar el envío con Meta. Comprueba la conversación antes de '
+                         'reenviar.', definitive=False) from None
+    try:
+        body = response.json()
+    except ValueError:
+        body = None
+    if response.status_code >= 400:
+        log.warning('Meta refused a WhatsApp message (status=%s code=%s)', response.status_code,
+                    ((body or {}).get('error') or {}).get('code'))
+        raise explain(response.status_code, body)
+    return body or {}
+
+
+def wamid(body: dict) -> str:
+    found = ((body.get('messages') or [{}])[0]).get('id')
+    if not isinstance(found, str) or not found:
+        raise CloudError('Meta no devolvió el identificador del mensaje.', definitive=False)
+    return found
+
+
+def to_number(phone: str) -> str:
+    return phone.lstrip('+')
+
+
+async def send_text(phone: str, text: str) -> str:
+    creds = credentials()
+    number = creds.number_id if creds else ''
+    body = await _post(f'{number}/messages', {
+        'messaging_product': 'whatsapp', 'recipient_type': 'individual', 'to': to_number(phone),
+        'type': 'text', 'text': {'preview_url': False, 'body': text}})
+    return wamid(body)
+
+
+async def send_template(phone: str, name: str, language: str, variables: list[str]) -> str:
+    creds = credentials()
+    number = creds.number_id if creds else ''
+    template: dict = {'name': name, 'language': {'code': language}}
+    if variables:
+        template['components'] = [{'type': 'body', 'parameters': [{'type': 'text', 'text': v}
+                                                                    for v in variables]}]
+    body = await _post(f'{number}/messages', {
+        'messaging_product': 'whatsapp', 'to': to_number(phone), 'type': 'template', 'template': template})
+    return wamid(body)
+
+
+async def list_templates() -> list[dict]:
+    """The templates of the account, with their approval status. Raises CloudError."""
+    creds = credentials()
+    if creds is None or not creds.waba_id:
+        raise CloudError('Falta el identificador de la cuenta de WhatsApp Business en el servidor.',
+                         definitive=True)
+    out: list[dict] = []
+    next_url: str | None = url(f'{creds.waba_id}/message_templates')
+    params: dict | None = {'limit': 100, 'fields': 'id,name,language,category,status,components'}
+    try:
+        async with httpx.AsyncClient(timeout=READ_TIMEOUT) as client:
+            for _ in range(20):                                   # bounded paging
+                response = await client.get(next_url, params=params,
+                                            headers={'Authorization': f'Bearer {creds.token}'})
+                if response.status_code >= 400:
+                    raise explain(response.status_code, response.json() if response.content else None)
+                data = response.json()
+                out.extend(data.get('data') or [])
+                next_url = ((data.get('paging') or {}).get('next'))
+                params = None
+                if not next_url:
+                    break
+    except httpx.HTTPError:
+        raise CloudError('No se pudo consultar las plantillas en Meta.', definitive=False) from None
+    return out
+
+
+def body_of(components: list | None) -> str:
+    for component in components or []:
+        if component.get('type') == 'BODY':
+            return component.get('text') or ''
+    return ''
+
+
+def variable_count(text: str) -> int:
+    found = {int(n) for n in VARIABLE.findall(text)}
+    return max(found) if found else 0
+
+
+def fill(text: str, variables: list[str]) -> str:
+    """The template body as the person receives it (for showing it in the conversation)."""
+    return VARIABLE.sub(lambda m: variables[int(m.group(1)) - 1] if 0 < int(m.group(1)) <= len(variables)
+                        else m.group(0), text)

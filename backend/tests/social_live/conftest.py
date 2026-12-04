@@ -31,7 +31,8 @@ TABLES = [m.TiktokAccount.__table__, m.Tiktoker.__table__, m.Live.__table__,
           crm.ChatNote.__table__, crm.ChatScheduled.__table__, crm.ChatConsent.__table__,
           crm.QuickReply.__table__, crm.Pipeline.__table__, crm.PipelineStage.__table__,
           crm.PipelineCard.__table__, crm.PipelineEvent.__table__,
-          crm.Site.__table__, crm.Staff.__table__, crm.AutoLog.__table__]
+          crm.Site.__table__, crm.Staff.__table__, crm.AutoLog.__table__,
+          whatsapp.WaTemplate.__table__]
 
 
 @pytest.fixture

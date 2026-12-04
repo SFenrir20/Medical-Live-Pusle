@@ -139,9 +139,12 @@ export function ChatsPage() {
   useEffect(() => {
     if (!mayRead || started.current) return;
     started.current = true;
-    const phone = new URLSearchParams(window.location.search).get("phone");
+    const params = new URLSearchParams(window.location.search);
+    const wanted = Number(params.get("conversation"));
+    if (Number.isInteger(wanted) && wanted > 0) return choose(wanted);
+    const phone = params.get("phone");
     if (phone) void openPhone(phone.trim());
-  }, [mayRead, openPhone]);
+  }, [mayRead, openPhone, choose]);
 
   useEffect(() => {
     if (!mayRead) return;
@@ -270,6 +273,30 @@ export function ChatsPage() {
         );
         setBefore(null);
         request.current = null;
+      }
+      void refreshList().catch(() => undefined);
+      return true;
+    } catch (e) {
+      setError(problem(e));
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const sendTemplate = async (templateId: string, variables: string[]): Promise<boolean> => {
+    if (!id) return false;
+    setBusy(true);
+    setError("");
+    try {
+      const message = await chatApi.sendTemplate(id, crypto.randomUUID(), templateId, variables);
+      if (selectedRef.current === id) {
+        setThread((old) =>
+          old
+            ? { ...old, messages: [...old.messages.filter((m) => m.id !== message.id), message] }
+            : old,
+        );
+        setBefore(null);
       }
       void refreshList().catch(() => undefined);
       return true;
@@ -516,6 +543,7 @@ export function ChatsPage() {
               }
               onUnread={() => id && void act(() => chatApi.markUnread(id))}
               onSend={send}
+              onTemplate={sendTemplate}
               onSchedule={(text, at) =>
                 id ? act(() => chatApi.schedule(id, text, at)) : Promise.resolve(false)
               }

@@ -1,7 +1,14 @@
 import { memo, useEffect, useRef, useState } from "react";
 import { CalendarClock, MoreVertical, User } from "lucide-react";
 import { Avatar, Preview } from "@/features/chats/ConversationList";
-import { ago, nice, shortTime, WAIT_LONG_MINUTES, waitedMinutes } from "@/features/chats/format";
+import {
+  ago,
+  nice,
+  shortTime,
+  WAIT_LONG_MINUTES,
+  waitedMinutes,
+  displayName,
+} from "@/features/chats/format";
 import { type Card, type FunnelStage, money } from "./api";
 
 /** One conversation as a card of the board. Memoised: the board refreshes every few seconds. */
@@ -70,15 +77,15 @@ export const LeadCard = memo(function LeadCard({
           type="button"
           onClick={() => onOpen(card)}
           className="flex min-w-0 flex-1 items-start gap-2.5 text-left"
-          aria-label={`Abrir la conversación con ${card.name || nice(card.phone)}`}
+          aria-label={`Abrir la conversación con ${displayName(card)}`}
         >
-          <Avatar name={card.name} phone={card.phone} size="size-10" />
+          <Avatar name={card.name} phone={card.phone} size="size-10" channel={card.channel} />
           <span className="min-w-0 flex-1">
             <span className="flex items-baseline justify-between gap-2">
               <span
                 className={`truncate text-sm text-[#111b21] ${unread ? "font-bold" : "font-semibold"}`}
               >
-                {card.name || nice(card.phone)}
+                {displayName(card)}
               </span>
               <span className="shrink-0 text-[11px] text-muted">
                 {shortTime(card.last_message_at)}

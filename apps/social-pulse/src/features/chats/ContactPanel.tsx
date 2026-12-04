@@ -10,7 +10,7 @@ import {
   type Thread,
 } from "./api";
 import { Avatar } from "./ConversationList";
-import { fullDate, nice, STAGES, TAG_SUGGESTIONS } from "./format";
+import { fullDate, nice, STAGES, TAG_SUGGESTIONS, CHANNEL_LABEL, displayName } from "./format";
 
 const label = "text-[10px] font-bold uppercase tracking-[0.14em] text-muted";
 
@@ -144,7 +144,7 @@ export function ContactPanel({
 
   const can = detail.can_edit && !busy;
   const copy = async () => {
-    await navigator.clipboard.writeText(detail.phone);
+    await navigator.clipboard.writeText(detail.phone ?? "");
     setCopied(true);
     window.setTimeout(() => setCopied(false), 1500);
   };
@@ -175,20 +175,22 @@ export function ContactPanel({
           <Avatar name={detail.name} phone={detail.phone} size="size-14" badge={false} />
         </div>
         <div>
-          <h3 className="font-bold">{detail.name || nice(detail.phone)}</h3>
+          <h3 className="font-bold">{displayName(detail)}</h3>
           <p className="text-xs text-muted">
             {detail.origin === "tiktok_live"
               ? `Contacto de TikTok LIVE · ${detail.lives} aparición(es)`
-              : "Escribió por WhatsApp"}
+              : `Escribió por ${CHANNEL_LABEL[detail.channel ?? "whatsapp"]}`}
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => void copy()}
-          className="mx-auto flex items-center gap-2 rounded-full bg-primary-soft px-4 py-1.5 text-sm font-semibold text-primary"
-        >
-          <Copy size={13} /> {copied ? "Copiado" : nice(detail.phone)}
-        </button>
+        {detail.phone && (
+          <button
+            type="button"
+            onClick={() => void copy()}
+            className="mx-auto flex items-center gap-2 rounded-full bg-primary-soft px-4 py-1.5 text-sm font-semibold text-primary"
+          >
+            <Copy size={13} /> {copied ? "Copiado" : nice(detail.phone)}
+          </button>
+        )}
       </div>
 
       <div className="space-y-5 border-t border-line p-5">
@@ -304,12 +306,14 @@ export function ContactPanel({
         </section>
 
         <section className="space-y-1 border-t border-line pt-4 text-sm">
-          <a
-            href={`tel:${detail.phone}`}
-            className="flex items-center gap-3 rounded-xl p-2.5 font-medium hover:bg-slate-50"
-          >
-            <Phone size={16} className="text-muted" /> Llamar al contacto
-          </a>
+          {detail.phone && (
+            <a
+              href={`tel:${detail.phone}`}
+              className="flex items-center gap-3 rounded-xl p-2.5 font-medium hover:bg-slate-50"
+            >
+              <Phone size={16} className="text-muted" /> Llamar al contacto
+            </a>
+          )}
           <button
             type="button"
             disabled={!can}

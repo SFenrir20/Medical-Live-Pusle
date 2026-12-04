@@ -1,4 +1,5 @@
 import { ImagePreview } from "./ChatImage";
+import { TemplateDialog } from "./TemplateDialog";
 import { MessageMedia } from "./ChatMedia";
 import { HistoryRecovery } from "./HistoryRecovery";
 import {
@@ -51,6 +52,8 @@ import {
   stageOf,
   STAGES,
   STATUS_LABEL,
+  CHANNEL_LABEL,
+  displayName,
 } from "./format";
 
 const EMOJIS = [
@@ -229,6 +232,7 @@ export function ChatThread({
   onArchive,
   onUnread,
   onSend,
+  onTemplate,
   onSchedule,
 }: {
   /** The row of the list: names the conversation while its file is still loading. */
@@ -251,9 +255,11 @@ export function ChatThread({
   onArchive: () => void;
   onUnread: () => void;
   onSend: (text: string, file?: File) => Promise<boolean>;
+  onTemplate?: (templateId: string, variables: string[]) => Promise<boolean>;
   onSchedule: (text: string, sendAt: string) => Promise<boolean>;
 }) {
   const [actionsOpen, setActionsOpen] = useState(false);
+  const [templateOpen, setTemplateOpen] = useState(false);
   const [draft, setDraft] = useState("");
   const [attachment, setAttachment] = useState<File | undefined>();
   const [imageError, setImageError] = useState("");
@@ -320,8 +326,21 @@ export function ChatThread({
 
   const own = head.is_mine;
   const loaded = !!detail;
-  const connected = status.state === "connected" && status.sync_ok !== false;
-  const canWrite = canSend && own && connected && loaded;
+  const isWhatsapp = !head.channel || head.channel === "whatsapp";
+  // With the official API as the sender, the linked device (and its state) no longer matters.
+  const cloudMode = isWhatsapp && status.cloud?.send_via === "cloud";
+  const connected = cloudMode
+    ? !!status.cloud?.configured
+    : status.state === "connected" && status.sync_ok !== false;
+  const platformReady = isWhatsapp || !!status.dm?.[head.channel as "messenger" | "instagram"];
+  // Meta only lets a page answer within 24 hours of the person's last message.
+  const lastIn = [...(thread?.messages ?? [])].reverse().find((m) => m.direction === "in");
+  const windowClosed =
+    (!isWhatsapp || cloudMode) &&
+    (!lastIn || Date.now() - new Date(lastIn.at).getTime() > 24 * 3600 * 1000);
+  const answerable = platformReady && !windowClosed;
+  const canWrite = canSend && own && loaded && answerable && (!isWhatsapp || connected);
+  const canTemplate = canSend && own && loaded && cloudMode && connected && !!onTemplate;
   const stage = stageOf(head.stage);
   const fill = (text: string) =>
     text.replace(
@@ -383,14 +402,12 @@ export function ChatThread({
         >
           <ArrowLeft size={18} />
         </button>
-        <Avatar name={head.name} phone={head.phone} size="size-10" />
+        <Avatar name={head.name} phone={head.phone} size="size-10" channel={head.channel} />
         <div className="min-w-0 flex-1">
-          <h2 className="truncate text-[15px] font-semibold text-[#111b21]">
-            {head.name || nice(head.phone)}
-          </h2>
+          <h2 className="truncate text-[15px] font-semibold text-[#111b21]">{displayName(head)}</h2>
           <p className="flex items-center gap-1.5 truncate text-xs text-[#667781]">
             <span className="truncate">
-              {nice(head.phone)} ·{" "}
+              {nice(head.phone) || CHANNEL_LABEL[head.channel ?? "whatsapp"]} ·{" "}
               {head.is_mine
                 ? "Es tuyo"
                 : head.advisor_name
@@ -577,9 +594,38 @@ export function ChatThread({
               : "Toma el contacto para responder."}
           </p>
         )}
-        {canSend && own && !connected && (
+        {canSend && own && !isWhatsapp && !platformReady && (
           <p className="px-2 pb-2 text-xs text-amber-800">
-            WhatsApp no está conectado o la sincronización no está al día: no se puede enviar ahora.
+            Responder por {CHANNEL_LABEL[head.channel ?? "whatsapp"]} no está configurado en el
+            servidor: por ahora se lee aquí. Respóndele desde la app de la plataforma.
+          </p>
+        )}
+        {canSend && own && !isWhatsapp && platformReady && windowClosed && (
+          <p className="px-2 pb-2 text-xs text-amber-800">
+            Pasaron más de 24 horas desde el último mensaje de la persona: Meta ya no permite
+            responderle desde aquí.
+          </p>
+        )}
+        {canSend && own && cloudMode && connected && windowClosed && (
+          <div className="flex flex-wrap items-center gap-3 px-2 pb-2 text-xs text-amber-800">
+            <span>
+              Pasaron más de 24 horas desde el último mensaje de la persona: solo se puede enviar
+              una plantilla aprobada.
+            </span>
+            <button
+              type="button"
+              onClick={() => setTemplateOpen(true)}
+              className="rounded-lg bg-[#00a884] px-3 py-1.5 font-bold text-white"
+            >
+              Enviar plantilla
+            </button>
+          </div>
+        )}
+        {canSend && own && isWhatsapp && !connected && (
+          <p className="px-2 pb-2 text-xs text-amber-800">
+            {cloudMode
+              ? "La API oficial de WhatsApp no está configurada en el servidor: no se puede enviar ahora."
+              : "WhatsApp no está conectado o la sincronización no está al día: no se puede enviar ahora."}
           </p>
         )}
 
@@ -723,7 +769,7 @@ export function ChatThread({
             type="button"
             title="Adjuntar imagen"
             aria-label="Adjuntar imagen"
-            disabled={!canWrite || busy}
+            disabled={!canWrite || busy || !isWhatsapp || cloudMode}
             onClick={() => fileInput.current?.click()}
             className="grid size-10 shrink-0 place-items-center rounded-full text-[#54656f] hover:bg-slate-200 disabled:opacity-40"
           >
@@ -757,7 +803,7 @@ export function ChatThread({
             type="button"
             title="Programar envío"
             aria-label="Programar envío"
-            disabled={!canWrite || !!attachment}
+            disabled={!canWrite || !!attachment || !isWhatsapp}
             onClick={() => setPopover(popover === "schedule" ? null : "schedule")}
             className="grid size-10 shrink-0 place-items-center rounded-full text-[#54656f] hover:bg-slate-200 disabled:opacity-40"
           >
@@ -773,10 +819,20 @@ export function ChatThread({
           </button>
         </form>
         <p className="px-2 pt-1.5 text-[11px] text-[#667781]">
-          Envías texto e imágenes (hasta 8 MB). Audios, videos, documentos y stickers recibidos se
-          ven aquí; enviarlos desde el CRM aún no está disponible.
+          {cloudMode
+            ? "Por la API oficial envías texto (hasta 24 horas después del último mensaje de la persona) y plantillas aprobadas. Imágenes y archivos llegan después."
+            : isWhatsapp
+              ? "Envías texto e imágenes (hasta 8 MB). Audios, videos, documentos y stickers recibidos se ven aquí; enviarlos desde el CRM aún no está disponible."
+              : `Por ${CHANNEL_LABEL[head.channel ?? "whatsapp"]} envías solo texto, hasta 24 horas después del último mensaje de la persona.`}
         </p>
       </div>
+      {templateOpen && onTemplate && (
+        <TemplateDialog
+          name={head.name}
+          onClose={() => setTemplateOpen(false)}
+          onSend={onTemplate}
+        />
+      )}
     </section>
   );
 }
