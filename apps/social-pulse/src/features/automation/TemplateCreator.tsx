@@ -8,6 +8,7 @@ export function TemplateCreator() {
   const [category, setCategory] = useState("MARKETING");
   const [language, setLanguage] = useState("es");
   const [body, setBody] = useState("");
+  const [buttons, setButtons] = useState<string[]>([]);
   const [examples, setExamples] = useState<Record<string, string>>({});
   const [image, setImage] = useState<File | null>(null);
   const [preview, setPreview] = useState("");
@@ -37,13 +38,14 @@ export function TemplateCreator() {
         });
       }
       const result = await chatApi.createTemplate({
-        name, category, language, body, image_base64, examples: slots.map((slot) => examples[slot].trim()),
+        name, category, language, body, image_base64, quick_replies: buttons, examples: slots.map((slot) => examples[slot].trim()),
       });
       setMessage(`Meta recibió la plantilla ${name}. Estado: ${result.status}.`);
       setName("");
       setBody("");
       setExamples({});
       setImage(null);
+      setButtons([]);
       if (fileInput.current) fileInput.current.value = "";
     } catch (e) {
       setMessage(problemText(e));
@@ -102,6 +104,23 @@ export function TemplateCreator() {
                 onChange={(e) => setExamples({ ...examples, [slot]: e.target.value })} />
             </Field>
           ))}
+          <fieldset className="grid gap-2">
+            <legend className="text-sm font-semibold">Botones de respuesta rápida (opcional)</legend>
+            <p className="text-xs text-muted">Al tocar un botón, la persona responde con ese texto en el chat.</p>
+            {buttons.map((label, index) => (
+              <div className="flex items-center gap-2" key={index}>
+                <input required maxLength={25} aria-label={`Texto del botón ${index + 1}`}
+                  placeholder="Por ejemplo, San Isidro" className={inputClass} value={label}
+                  onChange={(event) => setButtons(buttons.map((value, i) => i === index ? event.target.value : value))} />
+                <button type="button" aria-label={`Quitar botón ${index + 1}`}
+                  onClick={() => setButtons(buttons.filter((_, i) => i !== index))}>Quitar</button>
+              </div>
+            ))}
+            {buttons.length < 10 && (
+              <button type="button" className="w-fit text-sm font-semibold text-primary"
+                onClick={() => setButtons([...buttons, ""])}>+ Añadir botón</button>
+            )}
+          </fieldset>
           <button type="submit" className={buttonClass}>{busy ? "Enviando..." : "Enviar a revisión de Meta"}</button>
         </fieldset>
         {message && <p role="status" className="mt-3 text-sm">{message}</p>}

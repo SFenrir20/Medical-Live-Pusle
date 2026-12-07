@@ -183,13 +183,16 @@ async def upload_template_sample(content: bytes, mime: str) -> str:
 
 
 async def submit_template(name: str, language: str, category: str, component: dict,
-                          image_handle: str | None = None) -> dict:
+                          image_handle: str | None = None, quick_replies: list[str] | None = None) -> dict:
     creds = credentials()
     if not creds or not creds.waba_id:
         raise CloudError('Configura la cuenta de WhatsApp Business en el servidor.', definitive=True)
     components = [component]
     if image_handle:
         components.insert(0, {'type': 'HEADER', 'format': 'IMAGE', 'example': {'header_handle': [image_handle]}})
+    if quick_replies:
+        components.append({'type': 'BUTTONS', 'buttons': [
+            {'type': 'QUICK_REPLY', 'text': label} for label in quick_replies]})
     try:
         result = await _post(f'{creds.waba_id}/message_templates', {
             'name': name, 'language': language, 'category': category, 'components': components})

@@ -225,7 +225,7 @@ export const chatApi = {
   },
 
   templates: () => get<{ items: WaTemplate[]; cloud: WaStatus["cloud"] }>("/whatsapp/templates"),
-  createTemplate: (draft: { name: string; language: string; category: string; body: string; examples: string[]; image_base64?: string }) =>
+  createTemplate: (draft: { name: string; language: string; category: string; body: string; examples: string[]; image_base64?: string; quick_replies?: string[] }) =>
     call<{ id: string; status: string }>("post", "/whatsapp/templates", draft),
   syncTemplates: () =>
     call<{ synced: number; deleted: number }>("post", "/whatsapp/templates/sync"),

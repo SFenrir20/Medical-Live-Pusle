@@ -401,11 +401,14 @@ async def test_image_template_review_and_broadcast_header(env, cloud, monkeypatc
     monkeypatch.setattr(cloud_api, 'upload_template_sample', upload)
     monkeypatch.setattr(cloud_api, '_post', post)
     draft = {'name': 'promo_imagen', 'language': 'es', 'category': 'MARKETING',
-             'body': 'Hola {{1}}.', 'examples': ['Ana'], 'image_base64': 'invalid'}
+             'body': 'Hola {{1}}.', 'examples': ['Ana'], 'image_base64': 'invalid',
+             'quick_replies': ['San Isidro', 'Los Olivos']}
     assert (await client.post(f'{WA}/templates', headers=auth('sup'), json=draft)).status_code == 422
     draft['image_base64'] = base64.b64encode(content).decode()
     response = await client.post(f'{WA}/templates', headers=auth('sup'), json=draft)
     assert response.status_code == 201, response.text
+    assert posts[0]['components'][-1] == {'type': 'BUTTONS', 'buttons': [
+        {'type': 'QUICK_REPLY', 'text': 'San Isidro'}, {'type': 'QUICK_REPLY', 'text': 'Los Olivos'}]}
     assert posts[0]['components'][0] == {'type': 'HEADER', 'format': 'IMAGE',
                                          'example': {'header_handle': ['sample-handle']}}
     async with factory() as session:

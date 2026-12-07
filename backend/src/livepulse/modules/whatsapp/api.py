@@ -422,6 +422,7 @@ MAX_TEMPLATE_IMAGE = 5_000_000
 
 
 class TemplateDraft(BaseModel):
+    quick_replies: list[str] = Field(default_factory=list, max_length=10)
     image_base64: str | None = Field(default=None, max_length=4 * ((MAX_TEMPLATE_IMAGE + 2) // 3))
     name: str = Field(min_length=1, max_length=512, pattern=r'^[a-z0-9_]+$')
     language: Literal['es', 'en_US']
@@ -436,6 +437,11 @@ template_manager = require_scope('wa:templates_manage')
 @router.post('/templates', status_code=201)
 async def create_template(draft: TemplateDraft, request: Request, who=Depends(template_manager),
                           session=Depends(get_session)):
+    buttons = [label.strip() for label in draft.quick_replies]
+    if any(not label or len(label) > 25 or not label.isprintable() for label in buttons):
+        raise HTTPException(422, 'Cada botón necesita un texto de 1 a 25 caracteres en una línea.')
+    if len({label.casefold() for label in buttons}) != len(buttons):
+        raise HTTPException(422, 'Cada botón debe tener un texto distinto.')
     text = draft.body.strip()
     examples = [example.strip() for example in draft.examples]
     marker = re.compile(r'\{\{([1-9][0-9]*)\}\}')
@@ -464,7 +470,7 @@ async def create_template(draft: TemplateDraft, request: Request, who=Depends(te
             raise HTTPException(422, 'Selecciona una imagen JPG o PNG válida de hasta 5 MB.') from None
     try:
         handle = await cloud_api.upload_template_sample(content, mime) if content else None
-        result = await cloud_api.submit_template(draft.name, draft.language, draft.category, component, handle)
+        result = await cloud_api.submit_template(draft.name, draft.language, draft.category, component, handle, buttons)
     except cloud_api.CloudError as exc:
         raise HTTPException(409 if exc.definitive else 502, exc.message) from None
 
