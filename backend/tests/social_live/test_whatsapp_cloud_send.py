@@ -419,3 +419,58 @@ async def test_image_template_review_and_broadcast_header(env, cloud, monkeypatc
     assert response.headers['content-type'] == 'image/png' and response.content == content
     await CloudApiAdapter().send_template(PHONE, outgoing['name'], 'es', outgoing['variables'], url)
     assert posts[-1]['template']['components'][0]['parameters'] == [{'type': 'image', 'image': {'link': url}}]
+
+
+async def test_quote_values_are_matched_by_phone_in_each_message(env, cloud, meta):
+    client, factory = env
+    phones = await contacts(client, 3)
+    await sync(client)
+    async with factory() as session, session.begin():
+        await service.ensure_channel(session)
+        (await session.get(ChatChannel, service.CHANNEL)).policy = {'min_delay_s': 0}
+    endpoint = f'{AUTO}/broadcasts'
+    rows = [{'telefono': phone, 'codigo_cotizacion': f'C-{i}', 'asesor': f'Asesor {i}',
+             'sede': f'Sede {i}', 'monto_cotizacion': f'S/ {i + 100}'}
+            for i, phone in enumerate(phones[:2])]
+    draft = {'name': 'Cotizaciones', 'channel_id': service.CHANNEL, 'template_name': 'promo_octubre',
+             'template_language': 'es', 'audience': {'require_consent': False},
+             'template_variables': ['{{codigo_cotizacion}} / {{asesor}} / {{sede}} / {{monto_cotizacion}}']}
+    for invalid in ([], [rows[0], rows[0]], [{**rows[0], 'sede': ''}]):
+        assert (await client.post(endpoint, headers=auth('sup'), json={**draft, 'quotes': invalid})).status_code == 422
+    res = await client.post(endpoint, headers=auth('sup'), json={**draft, 'quotes': rows[::-1]})
+    assert res.status_code == 201, res.text
+    assert res.json()['total'] == 2
+    path = f"{endpoint}/{res.json()['id']}"
+    assert (await client.post(path + '/test', headers=auth('sup'), json={'phone': phones[2]})).status_code == 422
+    assert (await client.post(path + '/start', headers=auth('sup'), json={'confirm_total': 2})).status_code == 200
+    assert await sender.tick(factory) == 2
+    assert {phone: params for phone, _, _, params in meta.templates} == {
+        row['telefono']: [' / '.join(row[key] for key in ('codigo_cotizacion', 'asesor', 'sede', 'monto_cotizacion'))]
+        for row in rows}
+
+
+async def test_imported_image_template_can_test_with_empty_audience(env, cloud, meta):
+    import io
+
+    from PIL import Image
+
+    client, factory = env
+    meta.listing[1]['components'].insert(0, {'type': 'HEADER', 'format': 'IMAGE'})
+    await sync(client)
+    async with factory() as session, session.begin():
+        await service.ensure_channel(session)
+    draft = {'name': 'Reagendar', 'channel_id': service.CHANNEL, 'template_name': 'promo_octubre',
+             'template_language': 'es', 'template_variables': ['Paciente']}
+    created = await client.post(f'{AUTO}/broadcasts', headers=auth('sup'), json=draft)
+    assert created.status_code == 201 and created.json()['total'] == 0
+    path = f"{AUTO}/broadcasts/{created.json()['id']}"
+    assert (await client.get(path, headers=auth('sup'))).json()['missing_image_for'] == '102'
+    res = await client.post(path + '/test', headers=auth('sup'), json={'phone': PHONE})
+    assert res.status_code == 422 and not meta.templates
+    image = io.BytesIO()
+    Image.new('RGB', (4, 4)).save(image, format='PNG')
+    res = await client.put(f'{WA}/templates/102/header-image', headers=auth('sup'),
+                           files={'file': ('promo.png', image.getvalue(), 'image/png')})
+    assert res.status_code == 200, res.text
+    assert (await client.get(path, headers=auth('sup'))).json()['image_url']
+    assert (await client.post(path + '/test', headers=auth('sup'), json={'phone': PHONE})).status_code == 200

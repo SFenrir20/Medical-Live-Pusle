@@ -1,4 +1,5 @@
 ﻿import { useEffect, useRef, useState, type FormEvent } from "react";
+import { quoteLabels } from "./quoteFields";
 import { chatApi } from "@/features/chats/api";
 import { problemText } from "./api";
 import { buttonClass, Field, inputClass } from "./ui";
@@ -20,7 +21,7 @@ export function TemplateCreator() {
   }, [image]);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
-  const slots = Array.from(new Set(Array.from(body.matchAll(/\{\{([1-9][0-9]*)\}\}/g), (m) => m[1])));
+  const slots = Array.from(new Set(Array.from(body.matchAll(/\{\{([1-9][0-9]*|nombre|codigo_cotizacion|asesor|sede|monto_cotizacion)\}\}/g), (m) => m[1])));
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -37,8 +38,11 @@ export function TemplateCreator() {
           reader.readAsDataURL(image);
         });
       }
+      const named = slots.some((slot) => !/^\d+$/.test(slot));
+      const numberedBody = named ? body.replace(/\{\{(\w+)\}\}/g, (marker, slot) =>
+        slots.includes(slot) ? `{{${slots.indexOf(slot) + 1}}}` : marker) : body;
       const result = await chatApi.createTemplate({
-        name, category, language, body, image_base64, quick_replies: buttons, examples: slots.map((slot) => examples[slot].trim()),
+        name, category, language, body: numberedBody, slot_fields: named ? slots.map((slot) => /^\d+$/.test(slot) ? "" : slot) : [], image_base64, quick_replies: buttons, examples: slots.map((slot) => examples[slot].trim()),
       });
       setMessage(`Meta recibió la plantilla ${name}. Estado: ${result.status}.`);
       setName("");
@@ -98,6 +102,15 @@ export function TemplateCreator() {
               placeholder="Usa {{1}}, {{2}} y {{3}} para los datos que cambian."
               onChange={(e) => setBody(e.target.value)} />
           </Field>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-sm">Insertar variable</span>
+            {Object.entries({ nombre: "Nombre", ...quoteLabels }).map(([key, label]) => (
+              <button key={key} type="button" className="rounded-lg border border-line px-2 py-1 text-sm"
+                onClick={() => setBody((text) => `${text}${text && !text.endsWith(" ") ? " " : ""}{{${key}}}`)}>
+                {label}
+              </button>
+            ))}
+          </div>
           {slots.map((slot) => (
             <Field key={slot} label={`Ejemplo ficticio para {{${slot}}}`}>
               <input required maxLength={200} className={inputClass} value={examples[slot] ?? ""}

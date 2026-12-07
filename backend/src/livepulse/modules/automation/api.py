@@ -573,7 +573,16 @@ class AudienceIn(BaseModel):
     audience: dict = Field(default_factory=dict)
 
 
+class QuoteRow(BaseModel):
+    telefono: str = Field(min_length=1, max_length=32)
+    codigo_cotizacion: str = Field(default='', max_length=200)
+    asesor: str = Field(default='', max_length=200)
+    sede: str = Field(default='', max_length=200)
+    monto_cotizacion: str = Field(default='', max_length=200)
+
+
 class BroadcastIn(BaseModel):
+    quotes: list[QuoteRow] = Field(default_factory=list, max_length=5000)
     name: str = Field(min_length=1, max_length=120)
     channel_id: str
     body: str = Field(default='', max_length=1000)
@@ -615,7 +624,8 @@ async def create_broadcast(body: BroadcastIn, who=Depends(manager),
         broadcast = await broadcasts.create(session, who['user_id'], body.name, body.channel_id,
                                             body.body, body.audience,
                                             {'name': body.template_name, 'language': body.template_language,
-                                             'variables': body.template_variables} if body.template_name else None)
+                                             'variables': body.template_variables} if body.template_name else None,
+                                            quotes=[row.model_dump() for row in body.quotes])
     except (ValueError, TypeError) as problem:
         raise HTTPException(422, str(problem)) from None
     audit(session, who, 'create', 'broadcast', broadcast.id, {'total': broadcast.total})
@@ -627,6 +637,10 @@ async def create_broadcast(body: BroadcastIn, who=Depends(manager),
 async def get_broadcast(broadcast_id: int, who=Depends(reader), session=Depends(get_session)):
     broadcast = await _get(session, Broadcast, broadcast_id, 'Difusión')
     item = broadcast_item(broadcast)
+    template = await broadcasts.find_template(session, broadcast.template_name, broadcast.template_language)
+    if template:
+        item['missing_image_for'] = template.id if template.needs_image else None
+        item['image_url'] = template.image_url
     counts = dict((await session.execute(
         select(BroadcastRecipient.status, func.count()).where(
             BroadcastRecipient.broadcast_id == broadcast_id)

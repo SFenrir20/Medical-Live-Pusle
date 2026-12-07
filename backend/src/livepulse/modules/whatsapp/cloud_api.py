@@ -72,7 +72,7 @@ def explain(status: int, body: dict | None) -> CloudError:
     elif code in (131048, 131056, 130429, 80007) or status == 429:
         text = 'Meta está limitando los envíos de este número. Espera un momento.'
     elif code in (132000, 132001, 132005, 132007, 132012, 132015, 132016):
-        text = 'La plantilla no existe, no está aprobada o sus variables no coinciden.'
+        text = f'Meta rechazó la plantilla (código {code}). Comprueba el idioma, el encabezado y las variables.'
     elif code in (131042, 131045):
         text = 'Hay un problema con el método de pago o el registro del número en Meta.'
     elif code == 131049:

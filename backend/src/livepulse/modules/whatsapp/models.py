@@ -33,10 +33,16 @@ class WaTemplate(Base):
     status = Column(String(20), nullable=False)           # APPROVED | PENDING | REJECTED | PAUSED | ...
     body = Column(Text, nullable=False)
     variables = Column(Integer, nullable=False, server_default='0')
+    slot_fields = Column(JSON)
     image_url = Column(Text)
     image_mime = Column(String(16))
     image_data = deferred(Column(LargeBinary))
     components = Column(JSON, nullable=False, default=list)
     synced_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+    @property
+    def needs_image(self):
+        return not self.image_url and any(
+            c.get('type') == 'HEADER' and c.get('format') == 'IMAGE' for c in self.components or [])
 
     __table_args__ = (Index('ix_wa_templates_name', 'name', 'language'),)

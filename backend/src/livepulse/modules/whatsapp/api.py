@@ -408,7 +408,7 @@ async def send_image(conversation_id: int, request_id: Annotated[UUID, Form()],
 
 def template_item(t: WaTemplate) -> dict:
     return {'id': t.id, 'name': t.name, 'language': t.language, 'category': t.category,
-            'status': t.status, 'body': t.body, 'variables': t.variables}
+            'status': t.status, 'body': t.body, 'variables': t.variables, 'slot_fields': t.slot_fields or []}
 
 
 @router.get('/templates')
@@ -422,6 +422,8 @@ MAX_TEMPLATE_IMAGE = 5_000_000
 
 
 class TemplateDraft(BaseModel):
+    slot_fields: list[Literal['codigo_cotizacion', 'asesor', 'sede', 'monto_cotizacion', 'nombre', '']] = Field(
+        default_factory=list, max_length=20)
     quick_replies: list[str] = Field(default_factory=list, max_length=10)
     image_base64: str | None = Field(default=None, max_length=4 * ((MAX_TEMPLATE_IMAGE + 2) // 3))
     name: str = Field(min_length=1, max_length=512, pattern=r'^[a-z0-9_]+$')
@@ -432,6 +434,40 @@ class TemplateDraft(BaseModel):
 
 
 template_manager = require_scope('wa:templates_manage')
+
+
+def template_image_mime(content: bytes) -> str:
+    try:
+        if len(content) > MAX_TEMPLATE_IMAGE:
+            raise ValueError
+        with warnings.catch_warnings():
+            warnings.simplefilter('error', Image.DecompressionBombWarning)
+            with Image.open(io.BytesIO(content)) as image:
+                if image.format not in ('JPEG', 'PNG') or image.width * image.height > 40_000_000:
+                    raise ValueError
+                mime = Image.MIME[image.format]
+                image.verify()
+        return mime
+    except (ValueError, OSError, SyntaxError, Image.DecompressionBombError, Image.DecompressionBombWarning):
+        raise HTTPException(422, 'Selecciona una imagen JPG o PNG válida de hasta 5 MB.') from None
+
+
+def store_template_image(row, request, content, mime):
+    row.image_url = str(request.url_for('template_image', template_id=row.id,
+                                        image_key=str(uuid4())).replace(scheme='https'))
+    row.image_data, row.image_mime = content, mime
+
+
+@router.put('/templates/{template_id}/header-image')
+async def attach_header_image(template_id: str, request: Request, file: UploadFile,
+                              who=Depends(template_manager), session=Depends(get_session)):
+    row = await session.get(WaTemplate, template_id, with_for_update=True)
+    if row is None or not row.needs_image:
+        raise HTTPException(409, 'La plantilla no requiere adjuntar una imagen.')
+    content = await file.read(MAX_TEMPLATE_IMAGE + 1)
+    store_template_image(row, request, content, template_image_mime(content))
+    await session.commit()
+    return {'attached': True}
 
 
 @router.post('/templates', status_code=201)
@@ -450,6 +486,8 @@ async def create_template(draft: TemplateDraft, request: Request, who=Depends(te
     if (not text or '{' in remainder or '}' in remainder
             or slots != [str(i + 1) for i in range(len(examples))] or not all(examples)):
         raise HTTPException(422, 'Usa variables consecutivas desde {{1}} y un ejemplo por variable.')
+    if draft.slot_fields and len(draft.slot_fields) != len(slots):
+        raise HTTPException(422, 'Las variables no coinciden con el texto.')
     component = {'type': 'BODY', 'text': text}
     if examples:
         component['example'] = {'body_text': [examples]}
@@ -457,15 +495,7 @@ async def create_template(draft: TemplateDraft, request: Request, who=Depends(te
     if draft.image_base64 is not None:
         try:
             content = base64.b64decode(draft.image_base64, validate=True)
-            if len(content) > MAX_TEMPLATE_IMAGE:
-                raise ValueError
-            with warnings.catch_warnings():
-                warnings.simplefilter('error', Image.DecompressionBombWarning)
-                with Image.open(io.BytesIO(content)) as image:
-                    if image.format not in ('JPEG', 'PNG') or image.width * image.height > 40_000_000:
-                        raise ValueError
-                    mime = Image.MIME[image.format]
-                    image.verify()
+            mime = template_image_mime(content)
         except (ValueError, OSError, SyntaxError, Image.DecompressionBombError, Image.DecompressionBombWarning):
             raise HTTPException(422, 'Selecciona una imagen JPG o PNG válida de hasta 5 MB.') from None
     try:
@@ -474,16 +504,16 @@ async def create_template(draft: TemplateDraft, request: Request, who=Depends(te
     except cloud_api.CloudError as exc:
         raise HTTPException(409 if exc.definitive else 502, exc.message) from None
 
-    if content:
+    if content or draft.slot_fields:
         key = result['id']
         row = await session.get(WaTemplate, key)
         if row is None:
             row = WaTemplate(id=key, name=draft.name, language=draft.language, category=draft.category,
                              status=result['status'], body=text, variables=len(slots))
             session.add(row)
-        row.image_url = str(request.url_for('template_image', template_id=key,
-                                            image_key=str(uuid4())).replace(scheme='https'))
-        row.image_data, row.image_mime = content, mime
+        row.slot_fields = draft.slot_fields
+        if content:
+            store_template_image(row, request, content, mime)
         await session.commit()
     return result
 
@@ -522,6 +552,8 @@ async def send_template(conversation_id: int, body: TemplateOut, who=Depends(sen
     template = await session.get(WaTemplate, body.template_id)
     if template is None or template.status != 'APPROVED':
         raise HTTPException(409, 'Esa plantilla no está aprobada por Meta.')
+    if template.needs_image:
+        raise HTTPException(409, 'Adjunta la imagen de esta plantilla en Campañas antes del envío.')
     variables = [v.strip() for v in body.variables]
     if len(variables) != template.variables or any(not v for v in variables):
         raise HTTPException(422, f'La plantilla necesita {template.variables} variable(s), todas con texto.')
