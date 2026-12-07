@@ -139,6 +139,7 @@ export type WaStatus = {
 };
 
 export type WaTemplate = {
+  slot_fields?: string[];
   id: string;
   name: string;
   language: string;
@@ -225,8 +226,13 @@ export const chatApi = {
   },
 
   templates: () => get<{ items: WaTemplate[]; cloud: WaStatus["cloud"] }>("/whatsapp/templates"),
-  createTemplate: (draft: { name: string; language: string; category: string; body: string; examples: string[]; image_base64?: string; quick_replies?: string[] }) =>
+  createTemplate: (draft: { name: string; language: string; category: string; body: string; examples: string[]; image_base64?: string; slot_fields?: string[]; quick_replies?: string[] }) =>
     call<{ id: string; status: string }>("post", "/whatsapp/templates", draft),
+  attachTemplateImage: async (id: string, file: File) => {
+    const data = new FormData();
+    data.append("file", file);
+    await apiClient.put(`/whatsapp/templates/${id}/header-image`, data, { headers: { "Content-Type": "multipart/form-data" } });
+  },
   syncTemplates: () =>
     call<{ synced: number; deleted: number }>("post", "/whatsapp/templates/sync"),
   sendTemplate: (id: number, request_id: string, template_id: string, variables: string[]) =>

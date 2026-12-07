@@ -106,6 +106,8 @@ export type Broadcast = {
   template_name?: string | null;
   template_language?: string | null;
   template_variables?: string[] | null;
+  missing_image_for?: string | null;
+  image_url?: string | null;
   recipients_by_status?: Record<string, number>;
   recipients?: { phone: string; name: string | null; status: string; error: string | null }[];
 };
@@ -200,6 +202,7 @@ export const api = {
     audience: object;
     template_name?: string;
     template_language?: string;
+    quotes?: import("./quoteFields").QuoteRow[];
     template_variables?: string[];
   }) => send<Broadcast>("post", "/automation/broadcasts", body),
   testBroadcast: (id: number, phone: string) =>

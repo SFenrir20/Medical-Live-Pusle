@@ -30,11 +30,19 @@ FILTERS = {'statuses', 'live_ids', 'sources', 'captured_from', 'captured_to',
            'exclude_contacted_days', 'phones', 'require_consent'}
 
 
-def render(body: str, name: str | None) -> str:
-    def fill(match):
-        return (name if match.group(1) == 'nombre' and name else (match.group(2) or '')).strip()
+QUOTE_FIELDS = {'codigo_cotizacion', 'asesor', 'sede', 'monto_cotizacion'}
+TOKEN = re.compile(r'\{\{\s*(\w+)\s*(?:\|([^}]*))?\}\}')
 
-    return re.sub(r'\{\{\s*(\w+)\s*(?:\|([^}]*))?\}\}', fill, body).strip()
+
+def render(body: str, name: str | None, fields: dict | None = None) -> str:
+    def fill(match):
+        key = match.group(1)
+        value = name if key == 'nombre' else (fields or {}).get(key)
+        if key in QUOTE_FIELDS and not value:
+            raise ValueError(f'Falta {key} para este destinatario.')
+        return (value or match.group(2) or '').strip()
+
+    return TOKEN.sub(fill, body).strip()
 
 
 def clean_audience(raw: dict) -> dict:
@@ -68,6 +76,8 @@ async def _audience_query(session, audience: dict, now: datetime):
     if audience.get('captured_to'):
         query = query.where(PhoneRegistry.first_captured_at <= audience['captured_to'])
     if audience.get('phones'):
+        from ..chat.service import normalize
+        audience['phones'] = [normalize(p) for p in audience['phones']]
         query = query.where(PhoneRegistry.phone.in_(audience['phones']))
     days = audience.get('exclude_contacted_days', 0)
     if days:
@@ -91,16 +101,16 @@ async def find_template(session, name: str | None, language: str | None) -> WaTe
     return await session.scalar(select(WaTemplate).where(WaTemplate.name == name, WaTemplate.language == language))
 
 
-def template_message(template: WaTemplate, broadcast: Broadcast, person: str | None) -> dict:
+def template_message(template: WaTemplate, broadcast: Broadcast, person: str | None, fields: dict | None = None) -> dict:
     """What goes to Meta for one person: the template, one text per {{n}}, and the text as it reads."""
-    variables = [render(v, person) for v in (broadcast.template_variables or [])]
+    variables = [render(v, person, fields) for v in (broadcast.template_variables or [])]
     return {'name': template.name, 'language': template.language, 'variables': variables,
             'image_url': template.image_url,
             'body': cloud_api.fill(template.body, variables)}
 
 
 async def create(session, actor: str, name: str, channel_id: str, body: str,
-                 audience: dict, template: dict | None = None) -> Broadcast:
+                 audience: dict, template: dict | None = None, quotes: list[dict] | None = None) -> Broadcast:
     channel = await session.get(ChatChannel, channel_id)
     if channel is None:
         raise ValueError('Canal inexistente.')
@@ -120,6 +130,30 @@ async def create(session, actor: str, name: str, channel_id: str, body: str,
         raise ValueError('Las plantillas solo existen en la API oficial de WhatsApp.')
     if not body.strip() or len(body) > 1024:
         raise ValueError('El mensaje debe tener entre 1 y 1000 caracteres.')
+    from ..chat.service import normalize
+    required = {m.group(1) for v in (variables if chosen else []) for m in TOKEN.finditer(v)} & QUOTE_FIELDS
+    quote_by_phone = {}
+    if quotes and not required:
+        raise ValueError('Selecciona una variable de cotización para usar el Excel.')
+    if required and not quotes:
+        raise ValueError('Carga el Excel de cotizaciones para personalizar la plantilla.')
+    for index, row in enumerate(quotes or [], start=2):
+        raw_phone = row['telefono'].strip()
+        if not re.fullmatch(r'\+?[0-9 ()-]+', raw_phone) or not 8 <= len(re.sub(r'\D', '', raw_phone)) <= 15:
+            raise ValueError(f'Fila {index}: teléfono inválido.')
+        phone = normalize(raw_phone)
+        if phone in quote_by_phone:
+            raise ValueError(f'Fila {index}: hay dos cotizaciones para el mismo teléfono.')
+        values = {key: row.get(key, '').strip() for key in required}
+        missing = [key for key in sorted(required) if not values[key]]
+        if missing:
+            raise ValueError(f'Fila {index}: falta {", ".join(missing)}.')
+        quote_by_phone[phone] = values
+    if quote_by_phone:
+        selected = {normalize(p) for p in audience['phones']} if 'phones' in audience else set(quote_by_phone)
+        audience['phones'] = [phone for phone in quote_by_phone if phone in selected]
+        if not audience['phones']:
+            raise ValueError('Ninguna cotización coincide con los teléfonos seleccionados.')
     now = utcnow()
     broadcast = Broadcast(name=name.strip()[:120], channel_id=channel_id, body=body.strip(),
                           audience=audience, status='draft', created_by=actor, created_at=now,
@@ -130,8 +164,10 @@ async def create(session, actor: str, name: str, channel_id: str, body: str,
     await session.flush()
     rows = (await session.execute((await _audience_query(session, audience, now))
                                   .limit(MAX_AUDIENCE))).all()
-    session.add_all([BroadcastRecipient(broadcast_id=broadcast.id, phone=p, name=n)
+    session.add_all([BroadcastRecipient(broadcast_id=broadcast.id, phone=p, name=n, quote_fields=quote_by_phone.get(p))
                      for p, n in rows])
+    if quote_by_phone:
+        broadcast.audience = {key: value for key, value in audience.items() if key != 'phones'}
     broadcast.total = len(rows)
     await session.flush()
     return broadcast
@@ -144,7 +180,14 @@ async def test_send(session, broadcast: Broadcast, phone: str, now: datetime | N
     phone = normalize(phone)
     conversation = await get_conversation(session, broadcast.channel_id, phone)
     chosen = await find_template(session, broadcast.template_name, broadcast.template_language)
-    message = template_message(chosen, broadcast, conversation.contact_name) if chosen else None
+    if broadcast.template_name and (not chosen or chosen.status != 'APPROVED'):
+        raise ValueError('Sincroniza las plantillas y comprueba su estado e idioma en Meta.')
+    if chosen and chosen.needs_image:
+        raise ValueError('Adjunta la imagen de encabezado de esta plantilla antes de enviar la prueba.')
+    recipient = await session.scalar(select(BroadcastRecipient).where(
+        BroadcastRecipient.broadcast_id == broadcast.id, BroadcastRecipient.phone == phone))
+    message = template_message(chosen, broadcast, conversation.contact_name,
+                               recipient.quote_fields if recipient else None) if chosen else None
     return await send_message(session, conversation,
                               message['body'] if message else render(broadcast.body, conversation.contact_name),
                               author_kind='bot', author_id='broadcast:test',
@@ -208,10 +251,13 @@ async def tick(factory, now: datetime | None = None) -> int:
             if broadcast.template_name and (chosen is None or chosen.status != 'APPROVED'):
                 await _pause(broadcast, 'La plantilla ya no está aprobada o desapareció en Meta.')
                 continue
+            if chosen and chosen.needs_image:
+                await _pause(broadcast, 'Adjunta la imagen de encabezado de esta plantilla.')
+                continue
             for recipient in batch:
                 conversation = await get_conversation(session, broadcast.channel_id,
                                                       recipient.phone, recipient.name)
-                message = template_message(chosen, broadcast, conversation.contact_name) if chosen else None
+                message = template_message(chosen, broadcast, conversation.contact_name, recipient.quote_fields) if chosen else None
                 try:
                     await send_message(session, conversation,
                                        message['body'] if message else render(broadcast.body, conversation.contact_name),

@@ -150,6 +150,7 @@ class Broadcast(Base):
 
 class BroadcastRecipient(Base):
     __tablename__ = 'automation_broadcast_recipients'
+    quote_fields = Column(JSON)
     id = Column(PK_BIG, primary_key=True, autoincrement=True)
     broadcast_id = Column(PK_BIG, ForeignKey('automation_broadcasts.id'), nullable=False)
     phone = Column(String(20), nullable=False)

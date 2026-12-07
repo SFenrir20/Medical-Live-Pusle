@@ -1,3 +1,4 @@
+import { quoteLabels, readQuotes, type QuoteRow, type QuoteField } from "./quoteFields";
 import { CloudSender } from "@/features/integrations/CloudSender";
 import { useAuth } from "@/context/AuthContext";
 import { TemplateCreator } from "./TemplateCreator";
@@ -50,6 +51,7 @@ function Detail({ id, canManage, onBack }: { id: number; canManage: boolean; onB
       setNotice({ tone: "error", text: problemText(e) });
     }
   };
+  const pending = b.recipients_by_status?.pending ?? 0;
   const percent = b.total ? Math.round(((b.sent + b.skipped + b.failed) / b.total) * 100) : 0;
   return (
     <Section
@@ -84,6 +86,17 @@ function Detail({ id, canManage, onBack }: { id: number; canManage: boolean; onB
               Plantilla {b.template_name} · {b.template_language}
             </p>
           )}
+          {b.image_url && <img src={b.image_url} alt="Imagen de la plantilla" className="mt-4 max-h-48 rounded-lg" />}
+          {b.missing_image_for && canManage && (
+            <Field label="Adjuntar imagen de la plantilla" hint="Selecciona el JPG o PNG de la promoción (hasta 5 MB). Se usará en las difusiones de esta plantilla.">
+              <input type="file" accept="image/jpeg,image/png" onChange={(event) => {
+                const file = event.target.files?.[0];
+                const templateId = b.missing_image_for;
+                if (file && templateId) void act(() => chatApi.attachTemplateImage(templateId, file), "Imagen adjuntada.");
+                event.target.value = "";
+              }} />
+            </Field>
+          )}
           <p className="mt-4 whitespace-pre-line rounded-xl bg-emerald-50 p-3 text-sm text-emerald-900">
             {b.body}
           </p>
@@ -107,7 +120,7 @@ function Detail({ id, canManage, onBack }: { id: number; canManage: boolean; onB
                 <button
                   type="button"
                   className={ghostButtonClass}
-                  disabled={!testPhone.trim()}
+                  disabled={!testPhone.trim() || !!b.missing_image_for}
                   onClick={() =>
                     void act(() => api.testBroadcast(b.id, testPhone), "Prueba enviada.")
                   }
@@ -133,7 +146,7 @@ function Detail({ id, canManage, onBack }: { id: number; canManage: boolean; onB
                   <button
                     type="button"
                     className={`${buttonClass} mt-2`}
-                    disabled={!confirm}
+                    disabled={pending === 0 || confirm.trim() !== String(pending) || !!b.missing_image_for}
                     onClick={() =>
                       void act(() => api.startBroadcast(b.id, Number(confirm)), "Envío iniciado.")
                     }
@@ -250,7 +263,13 @@ export function BroadcastsTab({
     void load();
   }, [load]);
 
+  const [quotes, setQuotes] = useState<QuoteRow[]>([]);
+  const [readingQuotes, setReadingQuotes] = useState(false);
+  const quoteKeys = (Object.keys(quoteLabels) as QuoteField[]).filter((key) =>
+    variables.some((value) => value.includes(`{{${key}}}`)));
+  const needsQuotes = quoteKeys.length > 0 && channels.find((c) => c.id === form.channel_id)?.kind === "whatsapp_cloud";
   const audience = {
+    ...(needsQuotes ? { phones: quotes.map((row) => row.telefono) } : {}),
     statuses,
     exclude_contacted_days: excludeDays,
     require_consent: requireConsent,
@@ -259,7 +278,7 @@ export function BroadcastsTab({
   const channelOff = channel && !channel.policy.broadcasts_enabled;
   const official = channel?.kind === "whatsapp_cloud";
   const template = templates.find((t) => t.id === templateId) ?? null;
-  const templateReady = !official || (!!template && variables.every((v) => v.trim()));
+  const templateReady = !official || (!!template && variables.every((v) => v.trim()) && (!needsQuotes || quotes.length > 0 && !readingQuotes));
 
   const loadTemplates = useCallback(async () => {
     try {
@@ -277,7 +296,7 @@ export function BroadcastsTab({
   useEffect(() => {
     setVariables(
       Array.from({ length: template?.variables ?? 0 }, (_, i) =>
-        i === 0 ? "{{nombre|paciente}}" : "",
+        template?.slot_fields?.[i] ? `{{${template.slot_fields[i]}}}` : i === 0 ? "{{nombre|paciente}}" : "",
       ),
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -315,11 +334,13 @@ export function BroadcastsTab({
               body: "",
               template_name: template.name,
               template_language: template.language,
+              quotes: needsQuotes ? quotes : undefined,
               template_variables: variables.map((v) => v.trim()),
             }
           : {}),
       });
       setCreating(false);
+      setQuotes([]);
       setPreview(null);
       setForm({ ...form, name: "", body: "" });
       await load();
@@ -427,8 +448,14 @@ export function BroadcastsTab({
                   <Field
                     key={i}
                     label={`Variable {{${i + 1}}}`}
-                    hint="{{nombre}} · {{nombre|paciente}} con valor por defecto"
+                    hint="Elige un dato por destinatario o escribe un texto fijo."
                   >
+                    <select aria-label={`Dato para variable ${i + 1}`} className={inputClass}
+                      value={Object.keys({ nombre: 1, ...quoteLabels }).find((key) => v === `{{${key}}}`) ?? ""}
+                      onChange={(e) => setVariables((all) => all.map((x, j) => j === i ? (e.target.value ? `{{${e.target.value}}}` : "") : x))}>
+                      <option value="">Texto personalizado</option>
+                      {Object.entries({ nombre: "Nombre", ...quoteLabels }).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+                    </select>
                     <input
                       className={inputClass}
                       maxLength={200}
@@ -439,6 +466,24 @@ export function BroadcastsTab({
                     />
                   </Field>
                 ))}
+              {needsQuotes && (
+                <Field label="Excel de cotizaciones" hint={`Primera hoja: telefono, ${quoteKeys.join(", ")}. Una fila por teléfono. Incluye la moneda en el monto.`}>
+                  <input type="file" accept=".xlsx,.xls" disabled={readingQuotes} onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    setQuotes([]); setPreview(null); setError("");
+                    if (!file) return;
+                    setReadingQuotes(true);
+                    try {
+                      setQuotes(await readQuotes(file));
+                    } catch (error) {
+                      setError(error instanceof Error ? error.message : "No se pudo leer el Excel.");
+                    } finally {
+                      setReadingQuotes(false);
+                    }
+                  }} />
+                  {quotes.length > 0 && <span className="text-xs">{quotes.length} cotizaciones cargadas</span>}
+                </Field>
+              )}
               {template && (
                 <p className="whitespace-pre-line rounded-xl bg-emerald-50 p-3 text-sm text-emerald-900">
                   {template.body}
@@ -488,7 +533,7 @@ export function BroadcastsTab({
                 />{" "}
                 días
               </label>
-              <button type="button" className={ghostButtonClass} onClick={() => void runPreview()}>
+              <button type="button" className={ghostButtonClass} disabled={needsQuotes && (!quotes.length || readingQuotes)} onClick={() => void runPreview()}>
                 Ver a cuántas personas llega
               </button>
             </div>

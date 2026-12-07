@@ -1,3 +1,4 @@
+import { quoteLabels, type QuoteField } from "@/features/automation/quoteFields";
 import { useEffect, useMemo, useState } from "react";
 import { X } from "lucide-react";
 import { chatApi, problem, type WaTemplate } from "./api";
@@ -47,7 +48,7 @@ export function TemplateDialog({
   const template = useMemo(() => items?.find((t) => t.id === chosen) ?? null, [items, chosen]);
   const pick = (t: WaTemplate) => {
     setChosen(t.id);
-    setValues(Array.from({ length: t.variables }, (_, i) => (i === 0 && name ? name : "")));
+    setValues(Array.from({ length: t.variables }, (_, i) => ((t.slot_fields?.length ? t.slot_fields[i] === "nombre" : i === 0) && name ? name : "")));
   };
   const ready = !!template && values.every((v) => v.trim());
   const send = async () => {
@@ -119,7 +120,7 @@ export function TemplateDialog({
               {template &&
                 values.map((value, i) => (
                   <label key={i} className="block text-sm font-semibold">
-                    Variable {`{{${i + 1}}}`}
+                    {quoteLabels[template.slot_fields?.[i] as QuoteField] ?? (template.slot_fields?.[i] === "nombre" ? "Nombre" : `Variable {{${i + 1}}}`)}
                     <input
                       value={value}
                       maxLength={200}
