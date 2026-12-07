@@ -4,7 +4,7 @@ import re
 import warnings
 from typing import Annotated, Literal
 from urllib.parse import quote
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import (
     APIRouter,
@@ -418,7 +418,12 @@ async def templates(who=Depends(reader), session=Depends(get_session)):
     return {'items': [template_item(t) for t in rows], 'cloud': cloud_api.ready()}
 
 
+MAX_TEMPLATE_IMAGE = 5_000_000
+
+
 class TemplateDraft(BaseModel):
+    quick_replies: list[str] = Field(default_factory=list, max_length=10)
+    image_base64: str | None = Field(default=None, max_length=4 * ((MAX_TEMPLATE_IMAGE + 2) // 3))
     name: str = Field(min_length=1, max_length=512, pattern=r'^[a-z0-9_]+$')
     language: Literal['es', 'en_US']
     category: Literal['MARKETING', 'UTILITY']
@@ -430,7 +435,13 @@ template_manager = require_scope('wa:templates_manage')
 
 
 @router.post('/templates', status_code=201)
-async def create_template(draft: TemplateDraft, who=Depends(template_manager)):
+async def create_template(draft: TemplateDraft, request: Request, who=Depends(template_manager),
+                          session=Depends(get_session)):
+    buttons = [label.strip() for label in draft.quick_replies]
+    if any(not label or len(label) > 25 or not label.isprintable() for label in buttons):
+        raise HTTPException(422, 'Cada botón necesita un texto de 1 a 25 caracteres en una línea.')
+    if len({label.casefold() for label in buttons}) != len(buttons):
+        raise HTTPException(422, 'Cada botón debe tener un texto distinto.')
     text = draft.body.strip()
     examples = [example.strip() for example in draft.examples]
     marker = re.compile(r'\{\{([1-9][0-9]*)\}\}')
@@ -442,10 +453,48 @@ async def create_template(draft: TemplateDraft, who=Depends(template_manager)):
     component = {'type': 'BODY', 'text': text}
     if examples:
         component['example'] = {'body_text': [examples]}
+    content = None
+    if draft.image_base64 is not None:
+        try:
+            content = base64.b64decode(draft.image_base64, validate=True)
+            if len(content) > MAX_TEMPLATE_IMAGE:
+                raise ValueError
+            with warnings.catch_warnings():
+                warnings.simplefilter('error', Image.DecompressionBombWarning)
+                with Image.open(io.BytesIO(content)) as image:
+                    if image.format not in ('JPEG', 'PNG') or image.width * image.height > 40_000_000:
+                        raise ValueError
+                    mime = Image.MIME[image.format]
+                    image.verify()
+        except (ValueError, OSError, SyntaxError, Image.DecompressionBombError, Image.DecompressionBombWarning):
+            raise HTTPException(422, 'Selecciona una imagen JPG o PNG válida de hasta 5 MB.') from None
     try:
-        return await cloud_api.submit_template(draft.name, draft.language, draft.category, component)
+        handle = await cloud_api.upload_template_sample(content, mime) if content else None
+        result = await cloud_api.submit_template(draft.name, draft.language, draft.category, component, handle, buttons)
     except cloud_api.CloudError as exc:
         raise HTTPException(409 if exc.definitive else 502, exc.message) from None
+
+    if content:
+        key = result['id']
+        row = await session.get(WaTemplate, key)
+        if row is None:
+            row = WaTemplate(id=key, name=draft.name, language=draft.language, category=draft.category,
+                             status=result['status'], body=text, variables=len(slots))
+            session.add(row)
+        row.image_url = str(request.url_for('template_image', template_id=key,
+                                            image_key=str(uuid4())).replace(scheme='https'))
+        row.image_data, row.image_mime = content, mime
+        await session.commit()
+    return result
+
+
+@router.get('/template-images/{template_id}/{image_key}')
+async def template_image(template_id: str, image_key: UUID, session=Depends(get_session)):
+    row = await session.get(WaTemplate, template_id)
+    if not row or not row.image_url or not row.image_url.endswith('/' + str(image_key)):
+        raise HTTPException(404)
+    await session.refresh(row, ['image_data'])
+    return Response(row.image_data, media_type=row.image_mime, headers={'X-Content-Type-Options': 'nosniff'})
 
 
 @router.post('/templates/sync')
@@ -478,5 +527,6 @@ async def send_template(conversation_id: int, body: TemplateOut, who=Depends(sen
         raise HTTPException(422, f'La plantilla necesita {template.variables} variable(s), todas con texto.')
     message = await cloud_send.send(session, conversation, who['user_id'], str(body.request_id), template={
         'name': template.name, 'language': template.language, 'variables': variables,
-        'body': cloud_api.fill(template.body, variables)})
+        'image_url': template.image_url,
+            'body': cloud_api.fill(template.body, variables)})
     return message_item(message)

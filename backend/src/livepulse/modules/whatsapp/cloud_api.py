@@ -141,25 +141,61 @@ async def send_text(phone: str, text: str) -> str:
     return wamid(body)
 
 
-async def send_template(phone: str, name: str, language: str, variables: list[str]) -> str:
+async def send_template(phone: str, name: str, language: str, variables: list[str],
+                        image_url: str | None = None) -> str:
     creds = credentials()
     number = creds.number_id if creds else ''
     template: dict = {'name': name, 'language': {'code': language}}
     if variables:
         template['components'] = [{'type': 'body', 'parameters': [{'type': 'text', 'text': v}
                                                                     for v in variables]}]
+    if image_url:
+        template.setdefault('components', []).insert(0, {
+            'type': 'header', 'parameters': [{'type': 'image', 'image': {'link': image_url}}]})
     body = await _post(f'{number}/messages', {
         'messaging_product': 'whatsapp', 'to': to_number(phone), 'type': 'template', 'template': template})
     return wamid(body)
 
 
-async def submit_template(name: str, language: str, category: str, component: dict) -> dict:
+async def upload_template_sample(content: bytes, mime: str) -> str:
+    creds = credentials()
+    if not creds or not creds.waba_id:
+        raise CloudError('Configura WhatsApp Cloud antes de subir la imagen.', definitive=True)
+    auth = {'Authorization': f'OAuth {creds.token}'}
+    try:
+        async with httpx.AsyncClient(timeout=SEND_TIMEOUT) as client:
+            start = await client.post(url('app/uploads'), headers=auth,
+                                      params={'file_length': len(content), 'file_type': mime})
+            start.raise_for_status()
+            session_id = start.json()['id']
+            if not isinstance(session_id, str) or not session_id.startswith('upload:'):
+                raise ValueError
+            uploaded = await client.post(url(session_id), content=content,
+                                         headers={**auth, 'file_offset': '0', 'Content-Type': mime})
+            uploaded.raise_for_status()
+            handle = uploaded.json()['h']
+            if not isinstance(handle, str) or not handle:
+                raise ValueError
+            return handle
+    except (httpx.HTTPError, KeyError, ValueError, TypeError):
+        raise CloudError('Meta no pudo recibir la imagen de muestra. Revisa la conexión y los permisos.',
+                         definitive=True) from None
+
+
+async def submit_template(name: str, language: str, category: str, component: dict,
+                          image_handle: str | None = None, quick_replies: list[str] | None = None) -> dict:
     creds = credentials()
     if not creds or not creds.waba_id:
         raise CloudError('Configura la cuenta de WhatsApp Business en el servidor.', definitive=True)
+    components = [component]
+    if image_handle:
+        components.insert(0, {'type': 'HEADER', 'format': 'IMAGE', 'example': {'header_handle': [image_handle]}})
+    if quick_replies:
+        components.append({'type': 'BUTTONS', 'buttons': [
+            {'type': 'QUICK_REPLY', 'text': label} for label in quick_replies]})
     try:
         result = await _post(f'{creds.waba_id}/message_templates', {
-            'name': name, 'language': language, 'category': category, 'components': [component]})
+            'name': name, 'language': language, 'category': category, 'components': components})
     except CloudError as exc:
         if exc.definitive:
             raise CloudError(f'Meta rechazó la plantilla (código {exc.code}). Revisa el nombre, '

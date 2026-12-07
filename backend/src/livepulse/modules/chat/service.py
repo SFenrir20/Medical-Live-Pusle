@@ -141,7 +141,7 @@ async def send_message(session, conversation: ChatConversation, text: str, *, au
         adapter = adapter_for(channel.kind)
         if template:
             result = await adapter.send_template(conversation.phone, template['name'],
-                                                 template['language'], template['variables'])
+                                                 template['language'], template['variables'], template.get('image_url'))
         else:
             result = await adapter.send(conversation.phone, text)
     except (PolicyViolation, ChannelUnavailable, SendRefused) as problem:
