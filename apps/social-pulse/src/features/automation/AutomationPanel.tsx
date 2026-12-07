@@ -68,8 +68,8 @@ export function AutomationPanel() {
       <div className="mt-4 space-y-2">
         {!canManage && (
           <Banner tone="info">
-            Estás en modo solo lectura: puedes ver flujos, resultados y configuración, pero solo un
-            administrador puede cambiarlos.
+            Puedes consultar los flujos, los resultados y la configuración. Los supervisores y
+            administradores pueden modificarlos.
           </Banner>
         )}
         {!mirror && (

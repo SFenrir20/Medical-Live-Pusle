@@ -15,13 +15,15 @@ ROLES = ROLE_CODES
 ALERTS = {'alerts:read', 'alerts:review', 'contacts:export'}
 # Ranking of fans (who comments, gives gifts, stays): the managers only, never agents.
 # Automation tools (flows, AI agent, broadcasts): the managers can LOOK (no phones, no chats);
-# only the admin creates, enables and sends.
+# Supervisors and admins can create, enable and send.
 MARKETING = {'screen:marketing', 'read', 'export', 'audience:read', 'automation:read', *ALERTS}
 # Attention workflow (validated server-side; none of these can write events):
 CONTACT_WORK = {'contacts:read', 'contacts:claim', 'contacts:update'}
 CONTACT_MANAGE = {*CONTACT_WORK, 'contacts:read_all', 'contacts:assign_any'}
 WA_WORK = {'wa:read', 'wa:send'}
 WA_REVIEW = {'wa:read', 'wa:read_all'}
+SUPERVISION = {*MARKETING, 'monitor', *CONTACT_MANAGE, 'automation:manage', *WA_WORK, *WA_REVIEW,
+               'wa:manage', 'crm:manage', 'sites:manage', 'pipelines:access_manage'}
 PERMISSIONS: dict[str, set[str]] = {
     # Works own/unassigned contacts; never receives the capture (ingest) token.
     'agente_ventas': {'screen:agent', *CONTACT_WORK, *WA_WORK},
@@ -29,12 +31,9 @@ PERMISSIONS: dict[str, set[str]] = {
     'asesor': {'screen:agent', *CONTACT_WORK, *WA_WORK},
     'gerente': {*MARKETING, *WA_REVIEW, 'pipelines:access_manage'},
     'jefe_marketing': {*MARKETING, *WA_REVIEW, 'pipelines:access_manage'},
-    # Both screens plus the operational view, to diagnose failures.
-    'supervisor': {'screen:agent', *MARKETING, 'monitor', *CONTACT_MANAGE, *WA_WORK, *WA_REVIEW, 'wa:manage',
-                   'crm:manage'},
-    # Break-glass owner (ADMIN_USER_IDS) in case Clerk metadata is misconfigured.
-    'admin': {'screen:agent', *MARKETING, 'monitor', *CONTACT_MANAGE, 'automation:manage', *WA_WORK, *WA_REVIEW, 'wa:manage',
-              'crm:manage', 'sites:manage', 'pipelines:access_manage'},
+    'supervisor': SUPERVISION,
+    'admin': SUPERVISION,
+
 }
 
 

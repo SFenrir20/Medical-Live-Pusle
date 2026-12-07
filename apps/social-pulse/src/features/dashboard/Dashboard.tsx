@@ -383,9 +383,9 @@ function LiveHistory({
   );
 }
 
-function MarketingDashboard({ initialView = "Resumen" }: { initialView?: MarketingView }) {
+function MarketingDashboard() {
   const { user, logout } = useAuth();
-  const [view, setView] = useState<MarketingView>(initialView);
+  const [view, setView] = useState<MarketingView>("Resumen");
   const { summary, lives, error: boardError } = useBoard(true);
   const teamPresence = useTeamPresence(true);
   const views = MARKETING_VIEWS.filter(
@@ -565,6 +565,10 @@ function MarketingDashboard({ initialView = "Resumen" }: { initialView?: Marketi
           </>
         )}
 
+        {view === "Resumen" && user?.permissions.includes("contacts:claim") && (
+          <AgentDashboard followUpsOnly />
+        )}
+
         {view === "Equipo" && (
           <section className="mt-6">
             <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
@@ -734,7 +738,7 @@ function MarketingDashboard({ initialView = "Resumen" }: { initialView?: Marketi
   );
 }
 
-function AgentDashboard({ onOpenMarketing }: { onOpenMarketing?: () => void }) {
+function AgentDashboard({ followUpsOnly = false }: { followUpsOnly?: boolean }) {
   const { user, logout } = useAuth();
   const activeBoard = useActiveLives();
   const [view] = useState<View>("Pulso");
@@ -1124,6 +1128,167 @@ function AgentDashboard({ onOpenMarketing }: { onOpenMarketing?: () => void }) {
     </section>
   );
 
+  const contactDetail = selectedMessage && (
+        <>
+          <button
+            type="button"
+            aria-label="Cerrar detalle"
+            onClick={() => setSelectedId(null)}
+            className="fixed inset-0 z-40 cursor-default bg-slate-950/20 backdrop-blur-[1px]"
+          />
+          <aside className="fixed bottom-0 right-0 top-0 z-50 w-full max-w-md overflow-y-auto border-l border-line bg-white p-6 shadow-2xl">
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="text-xs font-bold uppercase tracking-wider text-primary">
+                  Conversación
+                </p>
+                <h2 className="mt-1 text-xl font-bold">{selectedMessage.user}</h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedId(null)}
+                className="grid size-9 place-items-center rounded-xl bg-slate-100 text-muted"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <div className="mt-6 rounded-2xl bg-slate-50 p-5">
+              <div className="flex items-center justify-between">
+                <TypeBadge type={selectedMessage.type} />
+                <span className="text-xs text-muted">{selectedMessage.enteredAt}</span>
+              </div>
+              <p className="mt-4 text-sm leading-6 text-slate-700">{selectedMessage.message}</p>
+            </div>
+            <dl className="mt-6 grid grid-cols-2 gap-4 text-sm">
+              <div>
+                <dt className="text-xs text-muted">Cuenta</dt>
+                <dd className="mt-1 font-semibold text-primary">{selectedMessage.account}</dd>
+              </div>
+              <div>
+                <dt className="text-xs text-muted">Origen</dt>
+                <dd className="mt-1 font-semibold">
+                  {selectedMessage.source === "Mensaje directo"
+                    ? `DM ${selectedMessage.platform}`
+                    : "Comentario LIVE"}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-xs text-muted">Responsable</dt>
+                <dd className="mt-1 font-semibold">{selectedMessage.liveHost}</dd>
+              </div>
+              <div>
+                <dt className="text-xs text-muted">Teléfono</dt>
+                <dd className="mt-1">
+                  {selectedMessage.phone ? (
+                    <button
+                      type="button"
+                      onClick={() => void copyPhone(selectedMessage.id, selectedMessage.phone!)}
+                      className="inline-flex items-center gap-2 font-semibold text-primary"
+                    >
+                      {copiedPhoneId === selectedMessage.id ? (
+                        <ClipboardCheck size={15} />
+                      ) : (
+                        <Copy size={15} />
+                      )}
+                      {copiedPhoneId === selectedMessage.id
+                        ? "Número copiado"
+                        : selectedMessage.phone}
+                    </button>
+                  ) : (
+                    <span className="font-semibold">No detectado</span>
+                  )}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-xs text-muted">Primer contacto</dt>
+                <dd className="mt-1 font-semibold">
+                  {selectedMessage.contactedAt
+                    ? `${selectedMessage.contactedAt}${
+                        selectedMessage.contactSeconds !== undefined
+                          ? ` · ${Math.max(1, Math.round(selectedMessage.contactSeconds / 60))} min después de la captura`
+                          : ""
+                      }`
+                    : "Pendiente"}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-xs text-muted">Agente asignado</dt>
+                <dd className="mt-1 font-semibold">
+                  {selectedMessage.owner ?? "Disponible para seguimiento"}
+                </dd>
+              </div>
+            </dl>
+            <div className="mt-7 rounded-2xl border border-line bg-slate-50 p-4">
+              <label className="flex items-center justify-between gap-4">
+                <span>
+                  <span className="block text-xs font-bold uppercase tracking-wider text-muted">
+                    Estado de contacto
+                  </span>
+                  <span className="mt-1 block text-[11px] text-muted">
+                    Solo indica si ya se realizó el contacto.
+                  </span>
+                </span>
+                <select
+                  value={selectedMessage.status}
+                  disabled={Boolean(selectedMessage.owner && !selectedMessage.isMine)}
+                  onChange={(event) =>
+                    updateContactStatus(selectedMessage.id, event.target.value as MessageStatus)
+                  }
+                  className={`rounded-xl border px-3 py-2 text-xs font-bold outline-none disabled:cursor-not-allowed disabled:opacity-50 ${
+                    selectedMessage.status === "Contactado"
+                      ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                      : "border-amber-200 bg-amber-50 text-amber-700"
+                  }`}
+                >
+                  <option>Nuevo</option>
+                  <option>Contactado</option>
+                </select>
+              </label>
+            </div>
+            {selectedMessage.phone && (
+              <a
+                href={`tel:${selectedMessage.phone.replaceAll(" ", "")}`}
+                className="mt-7 flex h-12 items-center justify-center gap-2 rounded-xl bg-primary text-sm font-bold text-white"
+              >
+                <Phone size={17} /> Llamar al contacto
+              </a>
+            )}
+            <button
+              type="button"
+              disabled={Boolean(selectedMessage.owner)}
+              onClick={() => claimFollowUp(selectedMessage.id)}
+              className={`mt-3 flex h-12 w-full items-center justify-center gap-2 rounded-xl border text-sm font-bold transition ${
+                selectedMessage.isMine
+                  ? "border-primary bg-primary-soft text-primary"
+                  : selectedMessage.owner
+                    ? "border-line bg-slate-50 text-slate-400"
+                    : "border-line text-slate-600 hover:border-primary/30"
+              }`}
+            >
+              <UserPlus size={17} />
+              {selectedMessage.isMine
+                ? "Asignado a mí"
+                : selectedMessage.owner
+                  ? `Asignado a ${selectedMessage.owner}`
+                  : "Tomar seguimiento"}
+            </button>
+            <p className="mt-3 text-center text-[11px] leading-5 text-muted">
+              Al tomar el seguimiento, este paciente cuenta en tus KPIs y queda reservado para ti.
+            </p>
+          </aside>
+        </>
+  );
+
+  if (followUpsOnly) {
+    return (
+      <>
+        {inboxError && <p role="alert">{inboxError}</p>}
+        {kanban}
+        {contactDetail}
+      </>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-canvas text-ink">
       <header className="sticky top-0 z-30 border-b border-line bg-white/95 backdrop-blur">
@@ -1142,7 +1307,7 @@ function AgentDashboard({ onOpenMarketing }: { onOpenMarketing?: () => void }) {
                 onChange={setPresenceStatus}
               />
             )}
-            <NotificationBell onOpenInbox={showPriority} onOpenAlerts={onOpenMarketing} />
+            <NotificationBell onOpenInbox={showPriority} />
             <button
               type="button"
               onClick={logout}
@@ -1461,156 +1626,7 @@ function AgentDashboard({ onOpenMarketing }: { onOpenMarketing?: () => void }) {
         )}
       </main>
 
-      {selectedMessage && (
-        <>
-          <button
-            type="button"
-            aria-label="Cerrar detalle"
-            onClick={() => setSelectedId(null)}
-            className="fixed inset-0 z-40 cursor-default bg-slate-950/20 backdrop-blur-[1px]"
-          />
-          <aside className="fixed bottom-0 right-0 top-0 z-50 w-full max-w-md overflow-y-auto border-l border-line bg-white p-6 shadow-2xl">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-xs font-bold uppercase tracking-wider text-primary">
-                  Conversación
-                </p>
-                <h2 className="mt-1 text-xl font-bold">{selectedMessage.user}</h2>
-              </div>
-              <button
-                type="button"
-                onClick={() => setSelectedId(null)}
-                className="grid size-9 place-items-center rounded-xl bg-slate-100 text-muted"
-              >
-                <X size={18} />
-              </button>
-            </div>
-            <div className="mt-6 rounded-2xl bg-slate-50 p-5">
-              <div className="flex items-center justify-between">
-                <TypeBadge type={selectedMessage.type} />
-                <span className="text-xs text-muted">{selectedMessage.enteredAt}</span>
-              </div>
-              <p className="mt-4 text-sm leading-6 text-slate-700">{selectedMessage.message}</p>
-            </div>
-            <dl className="mt-6 grid grid-cols-2 gap-4 text-sm">
-              <div>
-                <dt className="text-xs text-muted">Cuenta</dt>
-                <dd className="mt-1 font-semibold text-primary">{selectedMessage.account}</dd>
-              </div>
-              <div>
-                <dt className="text-xs text-muted">Origen</dt>
-                <dd className="mt-1 font-semibold">
-                  {selectedMessage.source === "Mensaje directo"
-                    ? `DM ${selectedMessage.platform}`
-                    : "Comentario LIVE"}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-xs text-muted">Responsable</dt>
-                <dd className="mt-1 font-semibold">{selectedMessage.liveHost}</dd>
-              </div>
-              <div>
-                <dt className="text-xs text-muted">Teléfono</dt>
-                <dd className="mt-1">
-                  {selectedMessage.phone ? (
-                    <button
-                      type="button"
-                      onClick={() => void copyPhone(selectedMessage.id, selectedMessage.phone!)}
-                      className="inline-flex items-center gap-2 font-semibold text-primary"
-                    >
-                      {copiedPhoneId === selectedMessage.id ? (
-                        <ClipboardCheck size={15} />
-                      ) : (
-                        <Copy size={15} />
-                      )}
-                      {copiedPhoneId === selectedMessage.id
-                        ? "Número copiado"
-                        : selectedMessage.phone}
-                    </button>
-                  ) : (
-                    <span className="font-semibold">No detectado</span>
-                  )}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-xs text-muted">Primer contacto</dt>
-                <dd className="mt-1 font-semibold">
-                  {selectedMessage.contactedAt
-                    ? `${selectedMessage.contactedAt}${
-                        selectedMessage.contactSeconds !== undefined
-                          ? ` · ${Math.max(1, Math.round(selectedMessage.contactSeconds / 60))} min después de la captura`
-                          : ""
-                      }`
-                    : "Pendiente"}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-xs text-muted">Agente asignado</dt>
-                <dd className="mt-1 font-semibold">
-                  {selectedMessage.owner ?? "Disponible para seguimiento"}
-                </dd>
-              </div>
-            </dl>
-            <div className="mt-7 rounded-2xl border border-line bg-slate-50 p-4">
-              <label className="flex items-center justify-between gap-4">
-                <span>
-                  <span className="block text-xs font-bold uppercase tracking-wider text-muted">
-                    Estado de contacto
-                  </span>
-                  <span className="mt-1 block text-[11px] text-muted">
-                    Solo indica si ya se realizó el contacto.
-                  </span>
-                </span>
-                <select
-                  value={selectedMessage.status}
-                  disabled={Boolean(selectedMessage.owner && !selectedMessage.isMine)}
-                  onChange={(event) =>
-                    updateContactStatus(selectedMessage.id, event.target.value as MessageStatus)
-                  }
-                  className={`rounded-xl border px-3 py-2 text-xs font-bold outline-none disabled:cursor-not-allowed disabled:opacity-50 ${
-                    selectedMessage.status === "Contactado"
-                      ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-                      : "border-amber-200 bg-amber-50 text-amber-700"
-                  }`}
-                >
-                  <option>Nuevo</option>
-                  <option>Contactado</option>
-                </select>
-              </label>
-            </div>
-            {selectedMessage.phone && (
-              <a
-                href={`tel:${selectedMessage.phone.replaceAll(" ", "")}`}
-                className="mt-7 flex h-12 items-center justify-center gap-2 rounded-xl bg-primary text-sm font-bold text-white"
-              >
-                <Phone size={17} /> Llamar al contacto
-              </a>
-            )}
-            <button
-              type="button"
-              disabled={Boolean(selectedMessage.owner)}
-              onClick={() => claimFollowUp(selectedMessage.id)}
-              className={`mt-3 flex h-12 w-full items-center justify-center gap-2 rounded-xl border text-sm font-bold transition ${
-                selectedMessage.isMine
-                  ? "border-primary bg-primary-soft text-primary"
-                  : selectedMessage.owner
-                    ? "border-line bg-slate-50 text-slate-400"
-                    : "border-line text-slate-600 hover:border-primary/30"
-              }`}
-            >
-              <UserPlus size={17} />
-              {selectedMessage.isMine
-                ? "Asignado a mí"
-                : selectedMessage.owner
-                  ? `Asignado a ${selectedMessage.owner}`
-                  : "Tomar seguimiento"}
-            </button>
-            <p className="mt-3 text-center text-[11px] leading-5 text-muted">
-              Al tomar el seguimiento, este paciente cuenta en tus KPIs y queda reservado para ti.
-            </p>
-          </aside>
-        </>
-      )}
+      {contactDetail}
 
       <div className="sticky bottom-0 z-30 border-t border-line bg-white p-2 lg:hidden">
         <PrimaryNav marketing={false} />
@@ -1619,19 +1635,9 @@ function AgentDashboard({ onOpenMarketing }: { onOpenMarketing?: () => void }) {
   );
 }
 
-/**
- * Which screen a person sees is decided by the backend role (/api/auth/me), never by the
- * browser: agente_ventas -> own profile; gerente / jefe_marketing -> marketing;
- * supervisor -> both, with a switch to diagnose problems.
- */
 export function Dashboard() {
   const { user } = useAuth();
   const screens = user?.screens ?? [];
-  const [marketingStart, setMarketingStart] = useState<MarketingView>("Resumen");
-  const [current, setCurrent] = useState<"agent" | "marketing">(
-    screens.includes("marketing") && !screens.includes("agent") ? "marketing" : "agent",
-  );
-
   if (!user || screens.length === 0) {
     return (
       <main className="grid min-h-screen place-items-center bg-canvas p-6 text-center text-sm text-muted">
@@ -1640,35 +1646,5 @@ export function Dashboard() {
       </main>
     );
   }
-  if (screens.length === 1) {
-    return screens[0] === "marketing" ? <MarketingDashboard /> : <AgentDashboard />;
-  }
-  return (
-    <>
-      <div className="fixed bottom-4 right-4 z-50 flex gap-1 rounded-full border border-line bg-white p-1 shadow-lg">
-        {(["agent", "marketing"] as const).map((name) => (
-          <button
-            key={name}
-            type="button"
-            onClick={() => setCurrent(name)}
-            className={`rounded-full px-4 py-2 text-xs font-bold ${
-              current === name ? "bg-primary text-white" : "text-muted hover:text-ink"
-            }`}
-          >
-            {name === "agent" ? "Vista agente" : "Vista marketing"}
-          </button>
-        ))}
-      </div>
-      {current === "marketing" ? (
-        <MarketingDashboard key={marketingStart} initialView={marketingStart} />
-      ) : (
-        <AgentDashboard
-          onOpenMarketing={() => {
-            setMarketingStart("Alertas");
-            setCurrent("marketing");
-          }}
-        />
-      )}
-    </>
-  );
+  return screens.includes("marketing") ? <MarketingDashboard /> : <AgentDashboard />;
 }

@@ -371,14 +371,14 @@ async def test_an_archived_funnel_disappears_and_its_conversations_stay(world):
         assert len((await s.scalars(select(cm.PipelineCard))).all()) == 1
 
 
-async def test_access_settings_only_admin_manager_and_marketing(world, monkeypatch):
+async def test_access_settings_for_management_roles(world, monkeypatch):
     client, factory = world
     monkeypatch.setitem(ROLES, 'boss', 'supervisor')
     monkeypatch.setitem(ROLES, 'manager', 'gerente')
     monkeypatch.setattr(settings, 'admin_user_ids', ['boss'])
     pid, _ = await default_funnel(client)
     revision = 0
-    for user in ('boss', 'manager', 'jefa'):
+    for user in ('boss', 'manager', 'jefa', 'sup'):
         response = await client.get(f'{PIPES}/access', headers=auth(user))
         assert response.status_code == 200, response.text
         assert next(u for u in response.json()['users'] if u['id'] == user)['manages_access']
@@ -388,7 +388,7 @@ async def test_access_settings_only_admin_manager_and_marketing(world, monkeypat
         revision = saved.json()['revision']
         assert saved.json()['updated_by'] == user
         assert (await client.get(f'{PIPES}/{pid}/board', headers=auth(user))).status_code == 200
-    for user in ('ana', 'bea', 'sup'):
+    for user in ('ana', 'bea'):
         assert (await client.get(f'{PIPES}/access', headers=auth(user))).status_code == 403
         assert (await client.put(f'{PIPES}/{pid}/access', headers=auth(user), json={
             'revision': revision, 'allowed_user_ids': None})).status_code == 403
@@ -412,7 +412,7 @@ async def test_restricted_funnels_enforced_on_every_route(world):
                              json={'revision': 0, 'allowed_user_ids': ['ana']})
     assert saved.status_code == 200, saved.text
     assert (await client.get(f'{PIPES}/{fid}/board', headers=auth('ana'))).status_code == 200
-    for user in ('bea', 'sup'):
+    for user in ('bea',):
         listed = (await client.get(PIPES, headers=auth(user))).json()['items']
         assert fid not in {p['id'] for p in listed}
         for path in (f'/{fid}/board', f'/{fid}/metrics', f'/{fid}/stages/{sid}/cards'):
@@ -420,9 +420,7 @@ async def test_restricted_funnels_enforced_on_every_route(world):
         assert (await client.put(f'{PIPES}/{fid}/cards/{chat}', headers=auth(user),
                                  json={'stage_id': sid})).status_code == 404
         assert (await client.delete(f'{PIPES}/{fid}/cards/{chat}', headers=auth(user))).status_code == 404
-    assert (await client.patch(f'{PIPES}/{fid}', headers=auth('sup'), json={'name': 'Bypass'})).status_code == 404
-    assert (await client.put(f'{PIPES}/{fid}/stages', headers=auth('sup'),
-                             json={'stages': [{'name': 'Bypass'}]})).status_code == 404
+    assert (await client.get(f'{PIPES}/{fid}/board', headers=auth('sup'))).status_code == 200
     await client.put(f'{PIPES}/{pid}/access', headers=auth('jefa'),
                      json={'revision': 0, 'allowed_user_ids': []})
     memberships = (await client.get(f'{PIPES}/by-conversation/{chat}', headers=auth('ana'))).json()['items']

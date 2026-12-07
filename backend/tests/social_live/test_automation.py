@@ -29,7 +29,7 @@ async def test_widget_settings_persist_and_enforce_admin_permission(world):
     assert defaults['position'] == 'right'
     config = {**defaults, 'title': 'Habla con Medical', 'whatsapp': '+51987654321',
               'instagram_enabled': True, 'instagram': 'medical.clinica'}
-    assert (await client.put(f'{AUTO}/studio/widget', headers=person('sup'), json=config)).status_code == 403
+    assert (await client.put(f'{AUTO}/studio/widget', headers=person('sup'), json=config)).status_code == 200
     assert (await client.put(f'{AUTO}/studio/widget', headers=person('root'), json=config)).status_code == 200
     assert (await client.get(f'{AUTO}/studio/widget', headers=person('jefa'))).json() == config
     for bad in ({'color': 'red;position:fixed'}, {'whatsapp': 'javascript:alert(1)'},
@@ -174,21 +174,20 @@ def test_valid_and_invalid_diagrams():
 
 # ---- who can do what -------------------------------------------------------------------------
 
-async def test_only_the_admin_changes_things_and_managers_only_look(world):
+async def test_supervisors_and_admins_manage_automation(world):
     client, _ = world
     body = {'name': 'F', 'channel_id': 'simulador',
             'graph': line(node('t', 'trigger.manual'), node('e', 'action.end'))}
     assert (await client.post(f'{AUTO}/flows', headers=person('root'), json=body)).status_code == 201
-    for who in ('jefa', 'sup', 'ana'):
+    assert (await client.post(f'{AUTO}/flows', headers=person('sup'), json=body)).status_code == 201
+    for who in ('jefa', 'ana'):
         assert (await client.post(f'{AUTO}/flows', headers=person(who), json=body)).status_code == 403
-    for who in ('jefa', 'sup'):
-        assert (await client.get(f'{AUTO}/flows', headers=person(who))).status_code == 200
-        assert (await client.get(f'{AUTO}/overview', headers=person(who))).status_code == 200
-        assert (await client.get(f'{AUTO}/ai/config', headers=person(who))).status_code == 200
-        assert (await client.put(f'{AUTO}/ai/config', headers=person(who),
-                                 json={'enabled': True})).status_code == 403
-        # conversations (patients' messages) are for the admin only
-        assert (await client.get(f'{CHAT}/conversations', headers=person(who))).status_code == 403
+    assert (await client.get(f'{AUTO}/flows', headers=person('jefa'))).status_code == 200
+    assert (await client.get(f'{AUTO}/overview', headers=person('jefa'))).status_code == 200
+    assert (await client.get(f'{AUTO}/ai/config', headers=person('jefa'))).status_code == 200
+    assert (await client.put(f'{AUTO}/ai/config', headers=person('jefa'),
+                             json={'enabled': True})).status_code == 403
+    assert (await client.get(f'{CHAT}/conversations', headers=person('jefa'))).status_code == 403
     assert (await client.get(f'{AUTO}/flows', headers=person('ana'))).status_code == 403
     assert (await client.get(f'{AUTO}/flows')).status_code == 401
     for token in (INGEST, READ):                      # service tokens never reach these tools

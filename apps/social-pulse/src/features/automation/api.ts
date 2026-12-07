@@ -237,6 +237,6 @@ export function problemText(error: unknown, fallback = "No se pudo completar la 
     return [d.message, ...(d.errors ?? [])].filter(Boolean).join(" · ");
   }
   const status = (error as { response?: { status?: number } }).response?.status;
-  if (status === 403) return "Solo un administrador puede hacer esto.";
+  if (status === 403) return "Tu usuario no tiene permiso para esta acción.";
   return fallback;
 }
