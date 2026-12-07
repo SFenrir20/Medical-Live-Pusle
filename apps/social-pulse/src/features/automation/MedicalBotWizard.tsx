@@ -70,7 +70,7 @@ export function MedicalBotWizard() {
         <>
           {!overview.can_manage && (
             <Banner tone="info">
-              Modo de consulta. Solo un administrador puede guardar o activar automatizaciones.
+              Modo de consulta. Los supervisores y administradores pueden guardar o activar automatizaciones.
             </Banner>
           )}
           {step === 0 && (

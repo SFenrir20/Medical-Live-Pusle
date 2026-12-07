@@ -64,7 +64,7 @@ EXPECTED = {
     'agente_ventas': ['agent'],
     'gerente': ['marketing'],
     'jefe_marketing': ['marketing'],
-    'supervisor': ['agent', 'marketing'],
+    'supervisor': ['marketing'],
 }
 
 
@@ -81,6 +81,7 @@ async def test_each_clerk_role_opens_exactly_its_views(env):
     assert {'read', 'export'} <= PERMISSIONS['gerente'] == PERMISSIONS['jefe_marketing']
     assert 'contacts:read' not in PERMISSIONS['gerente']
     assert {'contacts:read_all', 'contacts:assign_any'} <= PERMISSIONS['supervisor']
+    assert PERMISSIONS['supervisor'] == PERMISSIONS['admin']
     assert screens_for(None) == []
 
 

@@ -74,7 +74,7 @@ export function SimulatorTab({ canManage }: { canManage: boolean }) {
     return (
       <Section
         title="Simulador"
-        help="Solo un administrador puede usar el simulador (muestra conversaciones de prueba)."
+        help="El simulador de conversaciones está disponible para supervisores y administradores."
       >
         <Banner tone="info">
           Tu rol puede ver los flujos y sus resultados, pero no las conversaciones.

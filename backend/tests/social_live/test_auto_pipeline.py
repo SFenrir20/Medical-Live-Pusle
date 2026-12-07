@@ -280,7 +280,8 @@ async def test_branches_and_shifts_are_managed_by_the_admin(world):
     assert [s['name'] for s in sites] == ['San Isidro', 'Los Olivos', 'SJM', 'Ate']
     sjm = next(s for s in sites if s['key'] == 'sjm')
     body = {'site_id': sjm['id'], 'shift_start': '09:00', 'shift_end': '17:00'}
-    assert (await client.put(f'{CRM}/sites/staff/ase1', headers=auth('sup'), json=body)).status_code == 403
+    assert (await client.put(f'{CRM}/sites/staff/ase1', headers=auth('ana'), json=body)).status_code == 403
+    assert (await client.put(f'{CRM}/sites/staff/ase1', headers=auth('sup'), json=body)).status_code == 200
     assert (await client.put(f'{CRM}/sites/staff/ana', headers=auth('boss'), json=body)).status_code == 404
     assert (await client.put(f'{CRM}/sites/staff/ase1', headers=auth('boss'),
                              json={**body, 'shift_end': '08:00'})).status_code == 422
