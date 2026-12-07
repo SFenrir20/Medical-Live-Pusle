@@ -109,7 +109,7 @@ difusiones permitidas, tope diario y pausa entre mensajes) y se ve en Automatiza
 ### Reglas de Meta que aplica el sistema
 - **Texto libre solo dentro de las 24 horas** del último mensaje de la persona. Fuera de esa ventana la caja de
   respuesta se desactiva y aparece **«Enviar plantilla»**.
-- **Plantillas:** se crean y aprueban en el **WhatsApp Manager de Meta** (no aquí). Social Pulse las lee con
+- **Plantillas:** los supervisores, jefes de marketing y gerentes pueden crear plantillas de texto en **TOOLS → Campañas** y enviarlas a revisión de Meta. Social Pulse las lee con
   *Sincronizar plantillas* (supervisor o admin; también en Automatización → Difusiones) y se mantienen al día por el
   webhook `message_template_status_update` (suscríbelo en Meta). Se pueden enviar solo las **APROBADAS**, con todas sus
   variables llenas. Meta **cobra** cada mensaje iniciado por la empresa: hay que agregar un método de pago en Meta.

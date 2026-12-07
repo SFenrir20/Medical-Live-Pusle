@@ -1,3 +1,6 @@
+import { CloudSender } from "@/features/integrations/CloudSender";
+import { useAuth } from "@/context/AuthContext";
+import { TemplateCreator } from "./TemplateCreator";
 import { useCallback, useEffect, useState } from "react";
 import { chatApi, type WaTemplate } from "@/features/chats/api";
 import { api, Broadcast, Channel, problemText } from "./api";
@@ -213,13 +216,14 @@ export function BroadcastsTab({
   channels: Channel[];
   canManage: boolean;
 }) {
+  const { user } = useAuth();
   const [items, setItems] = useState<Broadcast[]>([]);
   const [open, setOpen] = useState<number | null>(null);
   const [creating, setCreating] = useState(false);
   const [form, setForm] = useState({
     name: "",
     body: "",
-    channel_id: channels[0]?.id ?? "simulador",
+    channel_id: channels.find((c) => c.kind === "whatsapp_cloud")?.id ?? channels[0]?.id ?? "simulador",
   });
   const [statuses, setStatuses] = useState<string[]>(["new"]);
   const [excludeDays, setExcludeDays] = useState(0);
@@ -354,6 +358,7 @@ export function BroadcastsTab({
           <Banner tone="error">{error}</Banner>
         </div>
       )}
+      {user?.permissions.includes("wa:templates_manage") && <TemplateCreator />}
       {creating && (
         <div className="mb-5 space-y-4 rounded-2xl border border-line bg-white p-5">
           <div className="grid gap-4 md:grid-cols-2">
@@ -387,6 +392,7 @@ export function BroadcastsTab({
           )}
           {official ? (
             <div className="space-y-3">
+              <CloudSender />
               <Banner tone="warn">
                 En la API oficial, un mensaje masivo debe ser una{" "}
                 <strong>plantilla aprobada por Meta</strong> y se cobra por mensaje. Solo se envía a

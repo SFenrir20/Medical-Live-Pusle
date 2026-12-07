@@ -16,7 +16,7 @@ ALERTS = {'alerts:read', 'alerts:review', 'contacts:export'}
 # Ranking of fans (who comments, gives gifts, stays): the managers only, never agents.
 # Automation tools (flows, AI agent, broadcasts): the managers can LOOK (no phones, no chats);
 # Supervisors and admins can create, enable and send.
-MARKETING = {'screen:marketing', 'read', 'export', 'audience:read', 'automation:read', *ALERTS}
+MARKETING = {'screen:marketing', 'read', 'export', 'audience:read', 'automation:read', 'wa:templates_manage', *ALERTS}
 # Attention workflow (validated server-side; none of these can write events):
 CONTACT_WORK = {'contacts:read', 'contacts:claim', 'contacts:update'}
 CONTACT_MANAGE = {*CONTACT_WORK, 'contacts:read_all', 'contacts:assign_any'}

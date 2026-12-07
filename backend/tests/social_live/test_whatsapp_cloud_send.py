@@ -326,3 +326,47 @@ async def test_a_conversation_is_not_created_twice_for_the_same_phone(env, cloud
     await chat(client)
     async with factory() as s:
         assert len((await s.scalars(select(ChatConversation))).all()) == 1
+
+async def test_submit_template_roles_and_examples(env, cloud, monkeypatch):
+    client, _ = env
+    calls = []
+
+    async def post(path, payload):
+        calls.append((path, payload))
+        return {'id': '1234', 'status': 'PENDING'}
+
+    monkeypatch.setattr(cloud_api, '_post', post)
+    draft = {'name': 'cotizacion', 'language': 'es', 'category': 'UTILITY',
+             'body': 'Tu sede es {{1}}.', 'examples': ['Sede de ejemplo']}
+    endpoint = f'{WA}/templates'
+    for role in ('supervisor', 'jefe_marketing', 'gerente'):
+        monkeypatch.setitem(ROLES, 'tester', role)
+        response = await client.post(endpoint, headers=auth('tester'), json=draft)
+        assert response.status_code == 201
+        assert response.json() == {'id': '1234', 'status': 'PENDING'}
+        path, payload = calls[-1]
+        assert path == '16727781/message_templates'
+        assert payload['components'] == [{'type': 'BODY', 'text': draft['body'],
+                                           'example': {'body_text': [draft['examples']]}}]
+    assert (await client.post(endpoint, headers=auth('ana'), json=draft)).status_code == 403
+    for body in ('{{2}}', '{{sede}}', '{{1'):
+        response = await client.post(endpoint, headers=auth('sup'), json={**draft, 'body': body})
+        assert response.status_code == 422
+    assert len(calls) == 3
+
+
+async def test_settings_reads_the_number_used_to_send_from_meta(env, cloud, monkeypatch):
+    import httpx
+
+    client, _ = env
+    def metadata(request):
+        assert request.url.path.endswith('/15167466')
+        assert request.url.params['fields'] == 'display_phone_number'
+        return httpx.Response(200, json={'display_phone_number': '+51 900 000 001'})
+
+    http_client = httpx.AsyncClient
+    monkeypatch.setattr(cloud_api.httpx, 'AsyncClient', lambda **kwargs: http_client(
+        transport=httpx.MockTransport(metadata), **kwargs))
+    response = await client.get(f'{WA}/cloud/sender', headers=auth('sup'))
+    assert response.status_code == 200
+    assert response.json() == {'phone': '+51 900 000 001'}

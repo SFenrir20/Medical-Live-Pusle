@@ -185,6 +185,7 @@ const call = async <T>(method: "post" | "put" | "patch" | "delete", url: string,
 
 export const chatApi = {
   status: (signal?: AbortSignal) => get<WaStatus>("/whatsapp/status", undefined, signal),
+  cloudSender: (signal?: AbortSignal) => get<{ phone: string }>("/whatsapp/cloud/sender", undefined, signal),
   connect: () => call<WaStatus>("post", "/whatsapp/connect"),
   recoverHistory: async (id: number, restart = false) =>
     (
@@ -224,6 +225,8 @@ export const chatApi = {
   },
 
   templates: () => get<{ items: WaTemplate[]; cloud: WaStatus["cloud"] }>("/whatsapp/templates"),
+  createTemplate: (draft: { name: string; language: string; category: string; body: string; examples: string[] }) =>
+    call<{ id: string; status: string }>("post", "/whatsapp/templates", draft),
   syncTemplates: () =>
     call<{ synced: number; deleted: number }>("post", "/whatsapp/templates/sync"),
   sendTemplate: (id: number, request_id: string, template_id: string, variables: string[]) =>

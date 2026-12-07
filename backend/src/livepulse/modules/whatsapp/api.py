@@ -2,7 +2,7 @@ import base64
 import io
 import re
 import warnings
-from typing import Annotated
+from typing import Annotated, Literal
 from urllib.parse import quote
 from uuid import UUID
 
@@ -108,6 +108,14 @@ async def status(response: Response, who=Depends(reader), session=Depends(get_se
     result['sync_at'] = aware(heartbeat.observed_at) if heartbeat else None
     result['sync_ok'] = bool(heartbeat and (service.now() - aware(heartbeat.observed_at)).total_seconds() < 90)
     return result
+
+
+@router.get('/cloud/sender')
+async def cloud_sender(who=Depends(reader)):
+    try:
+        return {'phone': await cloud_api.sender_phone()}
+    except cloud_api.CloudError as exc:
+        raise HTTPException(503, exc.message) from None
 
 
 @router.post('/connect')
@@ -410,8 +418,38 @@ async def templates(who=Depends(reader), session=Depends(get_session)):
     return {'items': [template_item(t) for t in rows], 'cloud': cloud_api.ready()}
 
 
+class TemplateDraft(BaseModel):
+    name: str = Field(min_length=1, max_length=512, pattern=r'^[a-z0-9_]+$')
+    language: Literal['es', 'en_US']
+    category: Literal['MARKETING', 'UTILITY']
+    body: str = Field(min_length=1, max_length=1024)
+    examples: list[Annotated[str, Field(min_length=1, max_length=200)]] = Field(default_factory=list)
+
+
+template_manager = require_scope('wa:templates_manage')
+
+
+@router.post('/templates', status_code=201)
+async def create_template(draft: TemplateDraft, who=Depends(template_manager)):
+    text = draft.body.strip()
+    examples = [example.strip() for example in draft.examples]
+    marker = re.compile(r'\{\{([1-9][0-9]*)\}\}')
+    slots = list(dict.fromkeys(marker.findall(text)))
+    remainder = marker.sub('', text)
+    if (not text or '{' in remainder or '}' in remainder
+            or slots != [str(i + 1) for i in range(len(examples))] or not all(examples)):
+        raise HTTPException(422, 'Usa variables consecutivas desde {{1}} y un ejemplo por variable.')
+    component = {'type': 'BODY', 'text': text}
+    if examples:
+        component['example'] = {'body_text': [examples]}
+    try:
+        return await cloud_api.submit_template(draft.name, draft.language, draft.category, component)
+    except cloud_api.CloudError as exc:
+        raise HTTPException(409 if exc.definitive else 502, exc.message) from None
+
+
 @router.post('/templates/sync')
-async def sync_templates(who=Depends(manager), session=Depends(get_session)):
+async def sync_templates(who=Depends(template_manager), session=Depends(get_session)):
     """Read the templates (and their approval status) from Meta. Supervisors and admin."""
     try:
         return await cloud_send.sync_templates(session)

@@ -1,3 +1,4 @@
+import { CloudSender } from "./CloudSender";
 import { useEffect, useState } from "react";
 import { chatApi, problem, type WaStatus } from "@/features/chats/api";
 import { fullDate } from "@/features/chats/format";
@@ -48,6 +49,14 @@ export function WhatsAppConnection() {
       setBusy(false);
     }
   };
+  if (status?.cloud?.send_via === "cloud") {
+    return (
+      <section className="mt-4 rounded-3xl border border-line bg-white p-6">
+        <h2 className="font-bold">Conexión de WhatsApp Cloud</h2>
+        <CloudSender />
+      </section>
+    );
+  }
   const canConnect =
     status && ["disconnected", "relink_required", "wrong_number"].includes(status.state);
 
