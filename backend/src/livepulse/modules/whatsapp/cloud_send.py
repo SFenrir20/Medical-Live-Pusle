@@ -53,7 +53,7 @@ async def send(session, conversation, actor: str, request_id: str, *, text: str 
     try:
         if template:
             wamid = await cloud_api.send_template(phone, template['name'], template['language'],
-                                                  template['variables'])
+                                                  template['variables'], template.get('image_url'))
         else:
             wamid = await cloud_api.send_text(phone, shown)
         failure = None

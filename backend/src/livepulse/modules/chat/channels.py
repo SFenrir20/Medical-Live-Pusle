@@ -50,7 +50,7 @@ class ChannelAdapter(Protocol):
     async def send(self, phone: str, text: str) -> SendResult: ...
 
     async def send_template(self, phone: str, name: str, language: str,
-                            variables: list[str]) -> SendResult: ...
+                            variables: list[str], image_url: str | None = None) -> SendResult: ...
 
 
 class SimulatorAdapter:
@@ -60,7 +60,7 @@ class SimulatorAdapter:
         return SendResult(external_id=None)
 
     async def send_template(self, phone: str, name: str, language: str,
-                            variables: list[str]) -> SendResult:
+                            variables: list[str], image_url: str | None = None) -> SendResult:
         return SendResult(external_id=None)
 
 
@@ -69,7 +69,7 @@ class MirrorAdapter:
         raise ChannelUnavailable('El espejo de WhatsApp todavía no está vinculado.')
 
     async def send_template(self, phone: str, name: str, language: str,
-                            variables: list[str]) -> SendResult:
+                            variables: list[str], image_url: str | None = None) -> SendResult:
         raise ChannelUnavailable('Las plantillas solo existen en la API oficial de WhatsApp.')
 
 
@@ -98,10 +98,11 @@ class CloudApiAdapter:
             raise refused(exc) from None
 
     async def send_template(self, phone: str, name: str, language: str,
-                            variables: list[str]) -> SendResult:
+                            variables: list[str], image_url: str | None = None) -> SendResult:
         from ..whatsapp import cloud_api
         try:
-            return SendResult(external_id=await cloud_api.send_template(phone, name, language, variables))
+            external_id = await cloud_api.send_template(phone, name, language, variables, image_url)
+            return SendResult(external_id=external_id)
         except cloud_api.CloudError as exc:
             raise refused(exc) from None
 

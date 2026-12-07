@@ -1,4 +1,5 @@
-from sqlalchemy import JSON, Column, DateTime, Index, Integer, String, Text, func
+from sqlalchemy import JSON, Column, DateTime, Index, Integer, LargeBinary, String, Text, func
+from sqlalchemy.orm import deferred
 
 from ...shared.db import Base
 
@@ -32,6 +33,9 @@ class WaTemplate(Base):
     status = Column(String(20), nullable=False)           # APPROVED | PENDING | REJECTED | PAUSED | ...
     body = Column(Text, nullable=False)
     variables = Column(Integer, nullable=False, server_default='0')
+    image_url = Column(Text)
+    image_mime = Column(String(16))
+    image_data = deferred(Column(LargeBinary))
     components = Column(JSON, nullable=False, default=list)
     synced_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
 

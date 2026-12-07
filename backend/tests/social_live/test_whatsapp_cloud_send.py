@@ -61,7 +61,7 @@ def meta(monkeypatch):
             raise fake.error
         return f'wamid.T{len(fake.texts)}'
 
-    async def send_template(phone, name, language, variables):
+    async def send_template(phone, name, language, variables, image_url=None):
         fake.templates.append((phone, name, language, variables))
         if fake.error:
             raise fake.error
@@ -295,7 +295,7 @@ async def test_broadcast_failures_pause_or_skip_the_right_way(env, cloud, meta):
     calls = {'n': 0}
     original = meta.templates
 
-    async def flaky(phone, name, language, variables):
+    async def flaky(phone, name, language, variables, image_url=None):
         calls['n'] += 1
         original.append((phone, name, language, variables))
         if calls['n'] == 1:
@@ -370,3 +370,49 @@ async def test_settings_reads_the_number_used_to_send_from_meta(env, cloud, monk
     response = await client.get(f'{WA}/cloud/sender', headers=auth('sup'))
     assert response.status_code == 200
     assert response.json() == {'phone': '+51 900 000 001'}
+
+
+async def test_image_template_review_and_broadcast_header(env, cloud, monkeypatch):
+    import base64
+    import io
+    from types import SimpleNamespace
+    from urllib.parse import urlsplit
+
+    from PIL import Image
+
+    from livepulse.modules.chat.channels import CloudApiAdapter
+
+    client, factory = env
+    image = io.BytesIO()
+    Image.new('RGB', (3, 3), 'red').save(image, format='PNG')
+    content = image.getvalue()
+    posts = []
+
+    async def upload(data, mime):
+        assert data == content and mime == 'image/png'
+        return 'sample-handle'
+
+    async def post(path, payload):
+        posts.append(payload)
+        if path.endswith('/message_templates'):
+            return {'id': '9876', 'status': 'PENDING'}
+        return {'messages': [{'id': 'wamid.image'}]}
+
+    monkeypatch.setattr(cloud_api, 'upload_template_sample', upload)
+    monkeypatch.setattr(cloud_api, '_post', post)
+    draft = {'name': 'promo_imagen', 'language': 'es', 'category': 'MARKETING',
+             'body': 'Hola {{1}}.', 'examples': ['Ana'], 'image_base64': 'invalid'}
+    assert (await client.post(f'{WA}/templates', headers=auth('sup'), json=draft)).status_code == 422
+    draft['image_base64'] = base64.b64encode(content).decode()
+    response = await client.post(f'{WA}/templates', headers=auth('sup'), json=draft)
+    assert response.status_code == 201, response.text
+    assert posts[0]['components'][0] == {'type': 'HEADER', 'format': 'IMAGE',
+                                         'example': {'header_handle': ['sample-handle']}}
+    async with factory() as session:
+        row = await session.get(WaTemplate, '9876')
+        outgoing = sender.template_message(row, SimpleNamespace(template_variables=['Ana']), 'Ana')
+    url = outgoing['image_url']
+    response = await client.get(urlsplit(url).path)
+    assert response.headers['content-type'] == 'image/png' and response.content == content
+    await CloudApiAdapter().send_template(PHONE, outgoing['name'], 'es', outgoing['variables'], url)
+    assert posts[-1]['template']['components'][0]['parameters'] == [{'type': 'image', 'image': {'link': url}}]
