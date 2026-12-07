@@ -4,7 +4,7 @@ of the account. The token lives only in a server variable and never appears in l
 Two rules of Meta shape everything here:
   * free text only inside 24 hours of the person's last message ("customer service window");
   * outside it (and for every mass message) only an approved template can be sent, and it is billed.
-Templates are created and approved in Meta's WhatsApp Manager; Social Pulse reads them and sends them."""
+Meta reviews templates submitted by Social Pulse or WhatsApp Manager."""
 import logging
 import re
 from dataclasses import dataclass
@@ -115,6 +115,23 @@ def to_number(phone: str) -> str:
     return phone.lstrip('+')
 
 
+async def sender_phone() -> str:
+    creds = credentials()
+    if not creds:
+        raise CloudError('Falta configurar el número remitente de WhatsApp Cloud.', definitive=True)
+    try:
+        async with httpx.AsyncClient(timeout=READ_TIMEOUT) as client:
+            response = await client.get(url(creds.number_id), params={'fields': 'display_phone_number'},
+                                        headers={'Authorization': f'Bearer {creds.token}'})
+            response.raise_for_status()
+            phone = response.json().get('display_phone_number')
+    except (httpx.HTTPError, ValueError, AttributeError):
+        phone = None
+    if not isinstance(phone, str) or not phone.strip():
+        raise CloudError('No se pudo verificar el número remitente con Meta.', definitive=False)
+    return phone.strip()
+
+
 async def send_text(phone: str, text: str) -> str:
     creds = credentials()
     number = creds.number_id if creds else ''
@@ -134,6 +151,24 @@ async def send_template(phone: str, name: str, language: str, variables: list[st
     body = await _post(f'{number}/messages', {
         'messaging_product': 'whatsapp', 'to': to_number(phone), 'type': 'template', 'template': template})
     return wamid(body)
+
+
+async def submit_template(name: str, language: str, category: str, component: dict) -> dict:
+    creds = credentials()
+    if not creds or not creds.waba_id:
+        raise CloudError('Configura la cuenta de WhatsApp Business en el servidor.', definitive=True)
+    try:
+        result = await _post(f'{creds.waba_id}/message_templates', {
+            'name': name, 'language': language, 'category': category, 'components': [component]})
+    except CloudError as exc:
+        if exc.definitive:
+            raise CloudError(f'Meta rechazó la plantilla (código {exc.code}). Revisa el nombre, '
+                             'el contenido y los permisos del token.', definitive=True) from None
+        result = {}
+    if not result.get('id') or not result.get('status'):
+        raise CloudError('Consulta la plantilla en Meta antes de reintentar. '
+                         'No se pudo confirmar el resultado.', definitive=False)
+    return {'id': str(result['id']), 'status': result['status']}
 
 
 async def list_templates() -> list[dict]:
