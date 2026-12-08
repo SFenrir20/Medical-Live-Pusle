@@ -40,6 +40,12 @@ class WaTemplate(Base):
     components = Column(JSON, nullable=False, default=list)
     synced_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
 
+    def preview(self):
+        labels = [button['text'] for component in self.components or []
+                  if component.get('type') == 'BUTTONS' for button in component.get('buttons', [])
+                  if button.get('text')]
+        return {'image_url': self.image_url, 'buttons': labels}
+
     @property
     def needs_image(self):
         return not self.image_url and any(

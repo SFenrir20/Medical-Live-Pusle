@@ -70,6 +70,7 @@ def message_item(message):
     return {'id': message.id, 'direction': message.direction, 'author_kind': message.author_kind,
             'author_id': message.author_id, 'body': message.body, 'status': message.status,
             'error': message.error, 'at': aware(message.created_at),
+            'template_preview': message.template_preview, 'is_broadcast': message.broadcast_id is not None,
             'has_image': bool(message.media_id) and (message.media_kind or 'image') == 'image',
             'media': media_of(message), 'media_unavailable': message.media_kind == service.NO_MEDIA,
             'sent_at': aware(message.sent_at), 'delivered_at': aware(message.delivered_at),
@@ -244,8 +245,12 @@ async def detail(conversation_id: int, before: int | None = Query(None, gt=0),
             'seconds_to_send': (aware(first.sent_at) - aware(appearance.captured_at)).total_seconds() if first else None,
             'author_id': first.author_id if first else None,
             'source': ('social_pulse' if first.author_kind == 'agent' else 'phone') if first else None})
+    parent_ids = {m.reply_to_external_id for m in messages[:100] if m.reply_to_external_id}
+    quotes = dict((await session.execute(select(ChatMessage.external_id, ChatMessage.body).where(
+        ChatMessage.conversation_id == conversation.id, ChatMessage.external_id.in_(parent_ids)
+    ))).all()) if parent_ids else {}
     result = {**item(conversation, registry), 'messages': [
-        {**message_item(m), 'author_name': names.get(m.author_id)} for m in reversed(messages[:100])],
+        {**message_item(m), 'author_name': names.get(m.author_id), 'quoted_body': quotes.get(m.reply_to_external_id)} for m in reversed(messages[:100])],
               'has_more': len(messages) > 100, 'lives': lives}
     # Viewing in Social Pulse does not send a WhatsApp read receipt.
     return result
@@ -515,6 +520,10 @@ async def create_template(draft: TemplateDraft, request: Request, who=Depends(te
             row = WaTemplate(id=key, name=draft.name, language=draft.language, category=draft.category,
                              status=result['status'], body=text, variables=len(slots))
             session.add(row)
+        row.components = [component, {'type': 'BUTTONS', 'buttons': [
+            {'type': 'QUICK_REPLY', 'text': label} for label in buttons]}]
+        if content:
+            row.components = [{'type': 'HEADER', 'format': 'IMAGE'}, *row.components]
         row.slot_fields = draft.slot_fields
         if content:
             store_template_image(row, request, content, mime)
@@ -563,6 +572,6 @@ async def send_template(conversation_id: int, body: TemplateOut, who=Depends(sen
         raise HTTPException(422, f'La plantilla necesita {template.variables} variable(s), todas con texto.')
     message = await cloud_send.send(session, conversation, who['user_id'], str(body.request_id), template={
         'name': template.name, 'language': template.language, 'variables': variables,
-        'image_url': template.image_url,
-            'body': cloud_api.fill(template.body, variables)})
+        'image_url': template.image_url, 'preview': template.preview(),
+        'body': cloud_api.fill(template.body, variables)})
     return message_item(message)

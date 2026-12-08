@@ -75,6 +75,9 @@ export type CrmDetail = ConversationItem & {
 };
 
 export type Message = {
+  template_preview?: { image_url: string | null; buttons: string[]; reconstructed?: boolean } | null;
+  is_broadcast?: boolean;
+  quoted_body?: string | null;
   has_image?: boolean;
   media?: {
     kind: MediaKind;

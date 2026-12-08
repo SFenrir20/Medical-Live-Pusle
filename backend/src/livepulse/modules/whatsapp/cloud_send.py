@@ -44,6 +44,7 @@ async def send(session, conversation, actor: str, request_id: str, *, text: str 
     phone, conversation_id = conversation.phone, conversation.id
     message = ChatMessage(conversation_id=conversation_id, direction='out', author_kind='agent',
                           author_id=actor, body=shown, status='sending', wa_request_id=request_id,
+                          template_preview=template.get('preview') if template else None,
                           created_at=service.now())
     session.add(message)
     conversation.bot_active = False

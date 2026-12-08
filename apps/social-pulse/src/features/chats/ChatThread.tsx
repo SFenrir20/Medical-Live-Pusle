@@ -170,8 +170,20 @@ const MessageRow = memo(function MessageRow({
       >
         {out && label && !bare && (
           <p className="mb-0.5 text-xs font-semibold" style={{ color: authorColor(m) }}>
-            {m.author_kind === "agent" ? m.author_name || m.author_id : "Desde el teléfono"}
+            {m.author_kind === "agent" ? m.author_name || m.author_id : m.is_broadcast ? "Difusión de Social Pulse" : "Desde el teléfono"}
           </p>
+        )}
+        {m.quoted_body && (
+          <blockquote className="mb-1 line-clamp-2 rounded border-l-2 border-primary bg-black/5 px-2 py-1 text-xs">
+            {m.quoted_body}
+          </blockquote>
+        )}
+        {m.template_preview?.reconstructed && (
+          <p className="mb-1 text-xs text-muted">Vista de la plantilla guardada</p>
+        )}
+        {m.template_preview?.image_url && (
+          <img src={m.template_preview.image_url} alt="Imagen de la plantilla" loading="lazy"
+            className="mb-2 max-h-72 max-w-full rounded-md object-contain" />
         )}
         {m.media && (
           <div className={bare ? "" : "mb-1"}>
@@ -193,6 +205,13 @@ const MessageRow = memo(function MessageRow({
           </p>
         ) : (
           <div className={bare ? "mt-0.5 flex justify-end" : "flow-root"}>{time}</div>
+        )}
+        {!!m.template_preview?.buttons.length && (
+          <ul aria-label="Opciones enviadas" className="clear-both mt-2 divide-y divide-line border-t border-line">
+            {m.template_preview.buttons.map((button, i) => (
+              <li key={i} className="py-1.5 text-center text-sm font-medium text-primary">{button}</li>
+            ))}
+          </ul>
         )}
         {m.status !== "sent" &&
           m.status !== "delivered" &&

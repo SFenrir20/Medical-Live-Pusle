@@ -132,7 +132,7 @@ def template_message(template: WaTemplate, broadcast: Broadcast, person: str | N
     """What goes to Meta for one person: the template, one text per {{n}}, and the text as it reads."""
     variables = [render(v, person, fields) for v in (broadcast.template_variables or [])]
     return {'name': template.name, 'language': template.language, 'variables': variables,
-            'image_url': template.image_url,
+            'image_url': template.image_url, 'preview': template.preview(),
             'body': cloud_api.fill(template.body, variables)}
 
 

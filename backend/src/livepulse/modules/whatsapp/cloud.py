@@ -124,6 +124,9 @@ def events_of(payload: dict) -> list[dict]:
                 event = {'id': event_id('message', wamid), 'type': 'message', 'phone': f'+{sender}',
                          'external_id': wamid, 'from_me': False, 'at': stamp(message.get('timestamp')),
                          'body': text_of(message)}
+                parent = (message.get('context') or {}).get('id')
+                if isinstance(parent, str) and 0 < len(parent) <= 128:
+                    event['reply_to_external_id'] = parent
                 if names.get(sender):
                     event['name'] = names[sender][:128]
                 out.append(event)
