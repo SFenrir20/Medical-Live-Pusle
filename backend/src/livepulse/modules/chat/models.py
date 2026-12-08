@@ -93,6 +93,8 @@ class ChatMessage(Base):
     status = Column(String(10), nullable=False)               # received | sent | failed | blocked
     error = Column(String(200))
     external_id = Column(String(128))                         # provider message id (idempotency)
+    reply_to_external_id = Column(String(128))
+    template_preview = Column(JSON(none_as_null=True))
     wa_request_id = Column(String(36), unique=True)
     media_id = Column(String(64))
     # What the attachment is (image, voice, audio, video, document, sticker), for the screen:

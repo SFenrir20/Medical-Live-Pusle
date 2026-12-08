@@ -240,3 +240,10 @@ sin perder la regla. Deben actualizarse API, workers Python y frontend, aplicand
 Cotizado, Separado y Operado siguen siendo cambios manuales hasta integrar una
 fuente verificable de LOLCLI (API, consulta autorizada o exportación). No se infieren
 pagos ni operaciones a partir de mensajes o del tiempo transcurrido.
+
+## Visor de TikTok LIVE (aplicación aparte)
+
+Las pantallas del LIVE (Pulso y el panel «Bandeja social en vivo» de Embudos) ya no están en este CRM:
+viven en el proyecto **Medical LIVE Visor** (carpeta hermana). La pantalla de inicio es **Embudos**, y
+`/embudos?phone=+51…` abre esa conversación. La captura (`monitor`) **sigue corriendo aquí** hasta que se
+despliegue la del visor; al cambiar, apaga la de aquí antes de encender la otra (nunca las dos a la vez).

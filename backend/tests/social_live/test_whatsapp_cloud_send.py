@@ -251,9 +251,11 @@ async def contacts(client, count):
 async def test_a_broadcast_on_the_official_channel_is_an_approved_template(env, cloud, meta):
     client, factory = env
     phones = await contacts(client, 3)
+    meta.listing[1]['components'].append({'type': 'BUTTONS', 'buttons': [{'text': 'Sede norte'}]})
     await sync(client)
     async with factory() as s, s.begin():
         await service.ensure_channel(s)
+        (await s.get(WaTemplate, '102')).image_url = 'https://example.org/promo.png'
         (await s.get(ChatChannel, service.CHANNEL)).policy = {'min_delay_s': 0}       # no pause between sends
     base = {'name': 'Promo', 'channel_id': service.CHANNEL, 'audience': {'phones': phones, 'require_consent': False}}
     # a plain text is not enough, and neither is a template that is not approved
@@ -285,6 +287,24 @@ async def test_a_broadcast_on_the_official_channel_is_an_approved_template(env, 
         sent = (await s.scalars(select(ChatMessage).where(ChatMessage.broadcast_id == bid))).all()
         assert sorted(m.body for m in sent) == [f'Hola user{i}, tenemos una promoción para ti.' for i in range(3)]
         assert all(m.external_id.startswith('wamid.P') for m in sent)
+
+        assert all(m.template_preview == {'image_url': 'https://example.org/promo.png',
+                                          'buttons': ['Sede norte']} for m in sent)
+        conv_id = sent[0].conversation_id
+        parent = sent[0].external_id
+        phone = (await s.get(ChatConversation, conv_id)).phone
+    event = {'from': phone.lstrip('+'), 'type': 'button', 'id': 'wamid.selected', 'timestamp': '1800000000',
+             'context': {'id': parent}, 'button': {'text': 'Sede norte'}}
+    payload = {'object': 'whatsapp_business_account', 'entry': [{'changes': [{'field': 'messages', 'value': {
+        'metadata': {'phone_number_id': '15167466'}, 'messaging_product': 'whatsapp', 'messages': [event]}}]}]}
+    raw = json.dumps(payload).encode()
+    signature = hmac.new(SECRET.encode(), raw, hashlib.sha256).hexdigest()
+    assert (await client.post(HOOK, content=raw, headers={'X-Hub-Signature-256': 'sha256=' + signature})).status_code == 200
+    history = (await client.get(f'{WA}/conversations/{conv_id}', headers=auth('boss'))).json()['messages']
+    outgoing, = [m for m in history if m['direction'] == 'out']
+    reply, = [m for m in history if m['direction'] == 'in']
+    assert outgoing['is_broadcast'] and outgoing['template_preview']['buttons'] == ['Sede norte']
+    assert reply['body'] == 'Sede norte' and reply['quoted_body'] == outgoing['body']
 
 
 async def test_broadcast_failures_pause_or_skip_the_right_way(env, cloud, meta):

@@ -163,6 +163,7 @@ async def send_message(session, conversation: ChatConversation, text: str, *, au
     message = ChatMessage(conversation_id=conversation.id, direction='out',
                           author_kind=author_kind, author_id=author_id, body=text,
                           status='sent', external_id=result.external_id,
+                          template_preview=template.get('preview') if template else None,
                           flow_run_id=flow_run_id, broadcast_id=broadcast_id, created_at=now)
     session.add(message)
     conversation.last_message_at = now

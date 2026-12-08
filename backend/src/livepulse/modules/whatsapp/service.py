@@ -263,6 +263,7 @@ async def ingest(session, event, *, sender_key=None):
                 author_kind='system' if event['from_me'] else 'contact',
                 body=event['body'], status='sent' if event['from_me'] else 'received',
                 created_at=at, observed_at=now(), external_id=external_id,
+                reply_to_external_id=event.get('reply_to_external_id') if sender_key else None,
                 historical=event.get('historical', False))
             session.add(message)
             if not event['from_me']:
