@@ -20,6 +20,7 @@ from ...shared.config import settings
 from ...shared.db import get_session
 from ..automation.models import Broadcast, Flow
 from ..chat.models import ChatConversation, ChatMessage, OptOut
+from ..chat.sender import visible_sender
 from ..chat.service import aware, utcnow
 from ..identity.roles import permissions_of
 from ..social_live import contacts as workflow
@@ -69,7 +70,7 @@ def visible_conversations(who):
     """Conversations of the WhatsApp channel this person may see, with their contact (if any)."""
     query = select(ChatConversation, PhoneRegistry).outerjoin(
         PhoneRegistry, PhoneRegistry.phone == ChatConversation.phone).where(
-        ChatConversation.channel_id.in_(wa_api.INBOX_CHANNELS))
+        visible_sender(), ChatConversation.channel_id.in_(wa_api.INBOX_CHANNELS))
     if 'wa:read_all' not in perms(who):
         query = query.where(sites.visible_to(who['user_id'], owner_expr()))
     return query
@@ -250,6 +251,7 @@ async def set_stage(session, conversation, registry, who, stage: str) -> None:
 
 
 class ConversationPatch(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=128)
     stage: Literal['new', 'contacted', 'qualified', 'discarded'] | None = None
     result: str | None = Field(default=None, max_length=20)   # '' clears it
     tags: list[str] | None = Field(default=None, max_length=20)
@@ -260,6 +262,10 @@ class ConversationPatch(BaseModel):
 async def patch(conversation_id: int, body: ConversationPatch, who=Depends(reader),
                 session=Depends(get_session)):
     conversation, registry = await writable(session, conversation_id, who)
+    if body.name is not None:
+        if not body.name.strip():
+            raise HTTPException(422, 'Escribe un nombre.')
+        conversation.contact_name = body.name.strip()
     if body.stage is not None:
         await set_stage(session, conversation, registry, who, body.stage)
     if body.result is not None:
@@ -511,7 +517,7 @@ async def contacts(q: str = Query('', max_length=100),
     me = who['user_id']
     needle = q.strip().lower()[:100]
     join = and_(ChatConversation.phone == PhoneRegistry.phone,
-                ChatConversation.channel_id == wa.CHANNEL)
+                visible_sender(), ChatConversation.channel_id == wa.CHANNEL)
     first = select(PhoneRegistry, ChatConversation).outerjoin(ChatConversation, join)
     visible = registry_visibility(who)
     if visible is not None:
@@ -529,7 +535,7 @@ async def contacts(q: str = Query('', max_length=100),
         PhoneRegistry.id.desc()).limit(cap))).all()
 
     only = select(ChatConversation).where(
-        ChatConversation.channel_id == wa.CHANNEL,
+        visible_sender(), ChatConversation.channel_id == wa.CHANNEL,
         ~exists(select(PhoneRegistry.id).where(PhoneRegistry.phone == ChatConversation.phone)))
     if 'wa:read_all' not in perms(who):
         only = only.where(sites.visible_to(me, ChatConversation.advisor_id))
@@ -589,13 +595,15 @@ async def summary(who=Depends(reader), session=Depends(get_session)):
     visible = registry_visibility(who)
     total = select(func.count()).select_from(PhoneRegistry)
     if visible is not None:
-        total = total.where(visible)
+        total = total.outerjoin(ChatConversation, and_(
+            ChatConversation.phone == PhoneRegistry.phone,
+            ChatConversation.channel_id == wa.CHANNEL, visible_sender())).where(visible)
     contacts_total = await session.scalar(total) or 0
     opted = select(OptOut.phone)
     ready = select(func.count()).select_from(ChatConsent).where(
         ChatConsent.status == 'granted', ~ChatConsent.phone.in_(opted))
     in_chat = select(func.count()).select_from(ChatConversation).where(
-        ChatConversation.channel_id.in_(wa_api.INBOX_CHANNELS), ChatConversation.archived.is_(False))
+        visible_sender(), ChatConversation.channel_id.in_(wa_api.INBOX_CHANNELS), ChatConversation.archived.is_(False))
     if 'wa:read_all' not in perms(who):
         in_chat = in_chat.where(sites.visible_to(who['user_id'], ChatConversation.advisor_id))
     result = {'contacts': contacts_total, 'ready_for_whatsapp': await session.scalar(ready) or 0,

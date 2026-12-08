@@ -331,6 +331,7 @@ export function ChatsPage() {
       team={team}
       busy={busy}
       onStage={(stage: Stage) => id && void act(() => chatApi.patch(id, { stage }))}
+      onRename={(name) => id && void act(() => chatApi.patch(id, { name }))}
       onTags={(tags) => id && void act(() => chatApi.patch(id, { tags }))}
       onAssign={(advisor) => id && void act(() => chatApi.assign(id, advisor))}
       onClaim={() =>

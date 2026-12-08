@@ -102,6 +102,7 @@ export function ContactPanel({
   team,
   busy,
   onStage,
+  onRename,
   onTags,
   onAssign,
   onClaim,
@@ -119,6 +120,7 @@ export function ContactPanel({
   team: TeamMember[];
   busy: boolean;
   onStage: (stage: Stage) => void;
+  onRename: (name: string) => void;
   onTags: (tags: string[]) => void;
   onAssign: (advisorId: string | null) => void;
   onClaim: () => void;
@@ -176,6 +178,20 @@ export function ContactPanel({
         </div>
         <div>
           <h3 className="font-bold">{displayName(detail)}</h3>
+          {detail.can_edit && (
+            <details key={detail.id} className="mt-1">
+              <summary className="cursor-pointer text-xs text-primary">Editar nombre</summary>
+              <form className="mt-2 flex gap-2" onSubmit={(event) => {
+                event.preventDefault();
+                const name = String(new FormData(event.currentTarget).get("name") ?? "").trim();
+                if (name) onRename(name);
+              }}>
+                <input name="name" aria-label="Nombre del contacto" defaultValue={detail.name ?? ""}
+                  maxLength={128} required className="min-w-0 flex-1 rounded border border-line px-2" />
+                <button disabled={busy} className="text-sm text-primary">Guardar</button>
+              </form>
+            </details>
+          )}
           <p className="text-xs text-muted">
             {detail.origin === "tiktok_live"
               ? `Contacto de TikTok LIVE · ${detail.lives} aparición(es)`

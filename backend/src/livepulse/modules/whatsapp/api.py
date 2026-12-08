@@ -26,6 +26,7 @@ from ...shared.db import get_session
 from ..analytics.models import MonitorState, UserRole
 from ..chat import dm, meta_graph
 from ..chat.models import DM_CHANNELS, ChatConversation, ChatMessage
+from ..chat.sender import sender_for, visible_sender
 from ..chat.service import aware
 from ..crm.sites import site_ids_of, visible_to
 from ..identity.roles import permissions_of
@@ -77,7 +78,8 @@ def message_item(message):
 
 async def access(session, conversation_id, who, *, own=False):
     conversation = await session.get(ChatConversation, conversation_id, with_for_update=own)
-    if not conversation or conversation.channel_id not in INBOX_CHANNELS:
+    if (not conversation or conversation.channel_id not in INBOX_CHANNELS
+            or conversation.sender_key != sender_for(conversation.channel_id)):
         raise HTTPException(404, 'Conversación no encontrada.')
     registry = await service.registry_for(session, conversation, lock=own)
     owner = registry.advisor_id if registry else conversation.advisor_id
@@ -132,7 +134,7 @@ async def conversations(q: str = Query('', max_length=100), offset: int = Query(
                         who=Depends(reader), session=Depends(get_session)):
     query = select(ChatConversation, PhoneRegistry).outerjoin(
         PhoneRegistry, PhoneRegistry.phone == ChatConversation.phone).where(
-        ChatConversation.channel_id.in_(INBOX_CHANNELS))
+        visible_sender(), ChatConversation.channel_id.in_(INBOX_CHANNELS))
     owner = case((PhoneRegistry.id.is_not(None), PhoneRegistry.advisor_id), else_=ChatConversation.advisor_id)
     if not can(who, 'wa:read_all'):
         query = query.where(visible_to(who['user_id'], owner))
@@ -189,6 +191,8 @@ async def recover_history(conversation_id: int, body: HistoryRequest,
         .order_by(ChatMessage.created_at.desc(), ChatMessage.id.desc()).limit(1))
     if conversation.channel_id != service.CHANNEL:
         raise HTTPException(409, 'Pedir mensajes anteriores solo existe en WhatsApp.')
+    if conversation.sender_key:
+        raise HTTPException(409, 'El historial del dispositivo solo existe en el canal vinculado por QR.')
     if not anchor:
         raise HTTPException(409, 'Se necesita al menos un mensaje de WhatsApp en este chat para pedir anteriores.')
     try:

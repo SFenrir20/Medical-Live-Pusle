@@ -256,7 +256,7 @@ export const chatApi = {
     get<CrmDetail>(`/crm/conversations/${id}`, undefined, signal),
   patch: (
     id: number,
-    body: { stage?: Stage; result?: string; tags?: string[]; archived?: boolean },
+    body: { name?: string; stage?: Stage; result?: string; tags?: string[]; archived?: boolean },
   ) => call<CrmDetail>("patch", `/crm/conversations/${id}`, body),
   markUnread: (id: number) => call<CrmDetail>("post", `/crm/conversations/${id}/unread`),
   assign: (id: number, advisor_id: string | null) =>

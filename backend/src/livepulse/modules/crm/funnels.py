@@ -132,11 +132,12 @@ async def enter_qualified(session, conversation_id: int, pipeline=None) -> list[
 
 
 async def backfill_qualified(session, pipeline) -> None:
+    from ..chat.sender import visible_sender
     from ..chat.models import ChatConversation
     from ..social_live.models import PhoneRegistry
 
     status = case((PhoneRegistry.id.is_not(None), PhoneRegistry.status), else_=ChatConversation.stage)
     ids = (await session.scalars(select(ChatConversation.id).outerjoin(
-        PhoneRegistry, PhoneRegistry.phone == ChatConversation.phone).where(status == 'qualified'))).all()
+        PhoneRegistry, PhoneRegistry.phone == ChatConversation.phone).where(visible_sender(), status == 'qualified'))).all()
     for conversation_id in ids:
         await enter_qualified(session, conversation_id, pipeline)

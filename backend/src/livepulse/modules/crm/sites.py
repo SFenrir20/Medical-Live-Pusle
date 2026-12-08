@@ -14,6 +14,7 @@ from sqlalchemy import and_, case, func, or_, select
 
 from ...shared.db import get_session
 from ..analytics.models import UserRole
+from ..chat.sender import visible_sender
 from ..chat.models import ChatConversation
 from ..chat.service import utcnow
 from ..social_live.distribution import is_online
@@ -143,7 +144,7 @@ async def choose_advisor(session, site_id: int, start: time | None, now: datetim
             select(owner, func.count()).select_from(PipelineCard)
             .join(ChatConversation, ChatConversation.id == PipelineCard.conversation_id)
             .outerjoin(PhoneRegistry, PhoneRegistry.phone == ChatConversation.phone)
-            .where(PipelineCard.pipeline_id == pipeline.id, PipelineCard.stage_id != last,
+            .where(visible_sender(), PipelineCard.pipeline_id == pipeline.id, PipelineCard.stage_id != last,
                    owner.in_([s.user_id for s in pool])).group_by(owner))
         load = {user_id: count for user_id, count in rows.all()}
 

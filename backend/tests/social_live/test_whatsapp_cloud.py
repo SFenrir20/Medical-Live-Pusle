@@ -19,6 +19,7 @@ SECRET, VERIFY, NUMBER = 'app-secret-123', 'verify-me-please', '109876543210'
 
 @pytest.fixture
 def cloud(monkeypatch):
+    monkeypatch.setattr(settings, 'wa_send_via', 'cloud')
     monkeypatch.setattr(settings, 'wa_cloud_app_secret', SECRET)
     monkeypatch.setattr(settings, 'wa_cloud_verify_token', VERIFY)
     monkeypatch.setattr(settings, 'wa_cloud_phone_number_id', NUMBER)
@@ -154,3 +155,43 @@ async def test_other_numbers_other_objects_and_garbage_are_ignored_without_faili
     assert (await post(client, big)).status_code == 413
     async with factory() as s:
         assert (await s.scalars(select(ChatMessage))).all() == []
+
+
+async def test_personal_chat_and_cloud_chat_with_same_recipient_are_separate(env, cloud):
+    from livepulse.modules.whatsapp import service
+
+    client, factory = env
+    async with factory() as session, session.begin():
+        old = await service.conversation_for(session, '+51987654321', 'Personal', sender_key='')
+        old.unread = 48
+        old_id = old.id
+    await post(client, delivery(messages=[text()]))
+    headers = {'Authorization': 'Bearer sup'}
+    listed = (await client.get('/api/crm/conversations', headers=headers)).json()['items']
+    assert [(c['name'], c['unread']) for c in listed] == [('Rosa Quispe', 1)]
+    assert (await client.get(f'/api/crm/conversations/{old_id}', headers=headers)).status_code == 404
+    changed = await client.patch(f"/api/crm/conversations/{listed[0]['id']}", headers=headers,
+                                 json={'name': 'Contacto Medical'})
+    assert changed.status_code == 200 and changed.json()['name'] == 'Contacto Medical'
+
+async def test_receipt_from_current_line_recovers_only_confirmed_legacy_message(env, cloud):
+    from livepulse.modules.whatsapp import service
+
+    client, factory = env
+    async with factory() as session, session.begin():
+        old = await service.conversation_for(session, '+51987654321', 'Personal', sender_key='')
+        for external_id in ('qr-history', 'wamid.MEDICAL'):
+            session.add(ChatMessage(conversation_id=old.id, direction='out', author_kind='agent',
+                                    body=external_id, status='sent', external_id=external_id))
+        old_id = old.id
+    status = {'id': 'wamid.MEDICAL', 'status': 'delivered', 'timestamp': '1800000010',
+              'recipient_id': '51987654321'}
+    assert (await post(client, delivery(statuses=[status]))).status_code == 200
+    async with factory() as session:
+        old_ids = await session.scalars(select(ChatMessage.external_id).where(
+            ChatMessage.conversation_id == old_id))
+        assert old_ids.all() == ['qr-history']
+        medical = await service.conversation_for(session, '+51987654321')
+        assert medical.id != old_id and medical.contact_name is None and medical.unread == 0
+        moved = await session.scalar(select(ChatMessage).where(ChatMessage.conversation_id == medical.id))
+        assert moved.external_id == 'wamid.MEDICAL' and moved.status == 'delivered'
