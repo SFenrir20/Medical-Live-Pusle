@@ -14,8 +14,8 @@ from sqlalchemy import and_, case, func, or_, select
 
 from ...shared.db import get_session
 from ..analytics.models import UserRole
-from ..chat.sender import visible_sender
 from ..chat.models import ChatConversation
+from ..chat.sender import visible_sender
 from ..chat.service import utcnow
 from ..social_live.distribution import is_online
 from ..social_live.models import AgentPresence, PhoneRegistry

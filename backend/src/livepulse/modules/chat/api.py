@@ -10,8 +10,8 @@ from ..social_live import queries
 from ..social_live.security import require_scope
 from . import service
 from .models import ChatChannel, ChatConversation, ChatMessage
-from .sender import sender_for, visible_sender
 from .policy import PolicyViolation
+from .sender import sender_for, visible_sender
 
 router = APIRouter(prefix='/api/chat', tags=['chat'])
 admin = require_scope('automation:manage')

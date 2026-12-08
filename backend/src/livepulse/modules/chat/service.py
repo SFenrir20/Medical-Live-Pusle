@@ -12,10 +12,10 @@ from sqlalchemy.exc import IntegrityError
 
 from ...shared.config import settings
 from . import hooks
-from .sender import sender_for
 from .channels import ChannelUnavailable, SendRefused, adapter_for
 from .models import ChatChannel, ChatConversation, ChatMessage, OptOut
 from .policy import PolicyViolation, check_outbound
+from .sender import sender_for
 
 log = logging.getLogger(__name__)
 SIMULATOR_ID = 'simulador'
