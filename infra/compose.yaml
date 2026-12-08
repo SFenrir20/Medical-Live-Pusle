@@ -121,6 +121,10 @@ services:
       REDISTRIBUTE_GRACE_S: ${REDISTRIBUTE_GRACE_S:-60}
       APP_ENCRYPTION_KEY: ${APP_ENCRYPTION_KEY:-}
       BOT_PAUSE_HOURS: ${BOT_PAUSE_HOURS:-6}
+      WA_CLOUD_PHONE_NUMBER_ID: ${WA_CLOUD_PHONE_NUMBER_ID:-}
+      WA_CLOUD_TOKEN: ${WA_CLOUD_TOKEN:-}
+      WA_SEND_VIA: ${WA_SEND_VIA:-mirror}
+      META_GRAPH_VERSION: ${META_GRAPH_VERSION:-v25.0}
     depends_on:
       api:
         condition: service_healthy
