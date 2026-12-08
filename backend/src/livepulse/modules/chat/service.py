@@ -15,6 +15,7 @@ from . import hooks
 from .channels import ChannelUnavailable, SendRefused, adapter_for
 from .models import ChatChannel, ChatConversation, ChatMessage, OptOut
 from .policy import PolicyViolation, check_outbound
+from .sender import sender_for
 
 log = logging.getLogger(__name__)
 SIMULATOR_ID = 'simulador'
@@ -67,9 +68,12 @@ async def ensure_simulator(session) -> ChatChannel:
 
 
 async def get_conversation(session, channel_id: str, phone: str, name: str | None = None,
-                           create: bool = True) -> ChatConversation | None:
-    row = await session.scalar(select(ChatConversation).where(
-        ChatConversation.channel_id == channel_id, ChatConversation.phone == phone))
+                           create: bool = True, *, sender_key: str | None = None) -> ChatConversation | None:
+    if sender_key is None:
+        sender_key = sender_for(channel_id)
+    identity = (ChatConversation.channel_id == channel_id, ChatConversation.phone == phone,
+                ChatConversation.sender_key == sender_key)
+    row = await session.scalar(select(ChatConversation).where(*identity))
     if row is not None or not create:
         if row is not None and name and not row.contact_name:
             row.contact_name = name[:128]
@@ -80,7 +84,7 @@ async def get_conversation(session, channel_id: str, phone: str, name: str | Non
     if contact is not None:
         registry_id = contact.id
         known_name = (contact.first_username or '').lstrip('@') or None
-    row = ChatConversation(channel_id=channel_id, phone=phone, tags=[],
+    row = ChatConversation(channel_id=channel_id, sender_key=sender_key, phone=phone, tags=[],
                            contact_name=(name or known_name or None) and (name or known_name)[:128],
                            registry_id=registry_id, created_at=utcnow())
     try:
@@ -88,8 +92,7 @@ async def get_conversation(session, channel_id: str, phone: str, name: str | Non
             session.add(row)
             await session.flush()
     except IntegrityError:  # created at the same time by another request
-        row = await session.scalar(select(ChatConversation).where(
-            ChatConversation.channel_id == channel_id, ChatConversation.phone == phone))
+        row = await session.scalar(select(ChatConversation).where(*identity))
     if contact is not None and contact.status == 'qualified':
         from ..crm.funnels import enter_qualified
         await enter_qualified(session, row.id)

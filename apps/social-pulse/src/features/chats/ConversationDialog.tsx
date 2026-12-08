@@ -191,6 +191,7 @@ export function ConversationDialog({
       team={team}
       busy={busy}
       onStage={(stage: Stage) => void act(() => chatApi.patch(id, { stage }))}
+      onRename={(name) => void act(() => chatApi.patch(id, { name }))}
       onTags={(tags) => void act(() => chatApi.patch(id, { tags }))}
       onAssign={(advisor) => void act(() => chatApi.assign(id, advisor))}
       onClaim={claim}

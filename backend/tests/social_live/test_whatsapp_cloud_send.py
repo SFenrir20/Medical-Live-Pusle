@@ -268,10 +268,17 @@ async def test_a_broadcast_on_the_official_channel_is_an_approved_template(env, 
     assert created.status_code == 201, created.text
     bid = created.json()['id']
     assert created.json()['template_name'] == 'promo_octubre' and created.json()['total'] == 3
+    assert (await client.get('/api/crm/contacts', headers=auth('boss'))).json()['items'] == []
     started = await client.post(f'{AUTO}/broadcasts/{bid}/start', headers=auth('boss'), json={'confirm_total': 3})
     assert started.status_code == 200, started.text
     assert await sender.tick(factory) == 3
     assert sorted(t[3][0] for t in meta.templates) == ['user0', 'user1', 'user2']        # {{nombre}} per person
+    for path in ('/api/crm/conversations', '/api/crm/contacts'):
+        listing = (await client.get(path, headers=auth('boss'))).json()['items']
+        assert {row['phone'] for row in listing} == set(phones)
+        assert (await client.get(path, headers=auth('sup'))).json()['items'] == []
+    summary = (await client.get('/api/crm/summary', headers=auth('boss'))).json()
+    assert summary['conversations'] == summary['contacts'] == 3
     detail = (await client.get(f'{AUTO}/broadcasts/{bid}', headers=auth('boss'))).json()
     assert detail['status'] == 'sending' or detail['sent'] == 3
     async with factory() as s:

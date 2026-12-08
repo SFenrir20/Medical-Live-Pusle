@@ -11,6 +11,7 @@ from ..social_live.security import require_scope
 from . import service
 from .models import ChatChannel, ChatConversation, ChatMessage
 from .policy import PolicyViolation
+from .sender import sender_for, visible_sender
 
 router = APIRouter(prefix='/api/chat', tags=['chat'])
 admin = require_scope('automation:manage')
@@ -58,7 +59,7 @@ async def simulator_inbound(body: InboundIn, who=Depends(admin), session=Depends
 @router.get('/conversations')
 async def conversations(channel_id: str | None = None, limit: int = Query(50, ge=1, le=200),
                         who=Depends(admin), session=Depends(get_session)):
-    query = select(ChatConversation).order_by(ChatConversation.last_message_at.desc().nullslast(),
+    query = select(ChatConversation).where(visible_sender()).order_by(ChatConversation.last_message_at.desc().nullslast(),
                                               ChatConversation.id.desc()).limit(limit)
     if channel_id:
         query = query.where(ChatConversation.channel_id == channel_id)
@@ -74,7 +75,7 @@ async def conversations(channel_id: str | None = None, limit: int = Query(50, ge
 
 async def _conversation(session, conversation_id: int) -> ChatConversation:
     row = await session.get(ChatConversation, conversation_id)
-    if row is None:
+    if row is None or row.sender_key != sender_for(row.channel_id):
         raise HTTPException(404, 'Conversación no encontrada.')
     return row
 

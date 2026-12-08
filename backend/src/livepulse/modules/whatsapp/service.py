@@ -13,13 +13,14 @@ from ...shared.config import settings
 from ..analytics.models import MonitorState
 from ..chat import hooks
 from ..chat.models import ChatChannel, ChatConversation, ChatMessage
+from ..chat.sender import WHATSAPP, active_sender
 from ..chat.service import aware, get_conversation
 from ..social_live.contacts import set_status
 from ..social_live.models import ContactAudit, PhoneRegistry
 from . import gateway
 from .models import MirrorEvent, MirrorReceipt
 
-CHANNEL = 'whatsapp-principal'
+CHANNEL = WHATSAPP
 logger = logging.getLogger(__name__)
 
 
@@ -147,9 +148,9 @@ async def registry_for(session, conversation, *, lock=False):
     return registry
 
 
-async def conversation_for(session, phone, name=None):
+async def conversation_for(session, phone, name=None, *, sender_key=None):
     await ensure_channel(session)
-    conversation = await get_conversation(session, CHANNEL, phone, name=name)
+    conversation = await get_conversation(session, CHANNEL, phone, name=name, sender_key=sender_key)
     conversation.bot_active = False
     await registry_for(session, conversation)
     return conversation
@@ -202,7 +203,9 @@ async def record_contact(session, message):
                              value=str(message.id), created_at=now()))
 
 
-async def ingest(session, event):
+async def ingest(session, event, *, sender_key=None):
+    if sender_key is None:
+        sender_key = active_sender()
     at = validate_event(event)
     if await session.get(MirrorEvent, event['id']):
         return
@@ -227,13 +230,26 @@ async def ingest(session, event):
                 setattr(receipt, clock_field, clock)
         await session.flush()
         message = await session.scalar(select(ChatMessage).join(ChatConversation).where(
-            ChatConversation.channel_id == CHANNEL, ChatConversation.phone == phone,
+            ChatConversation.channel_id == CHANNEL, ChatConversation.sender_key == sender_key,
+            ChatConversation.phone == phone,
             ChatMessage.external_id == external_id))
+        if message is None and sender_key and external_id.startswith('wamid.'):
+            # A signed status for this line identifies the exact legacy outbound message.
+            message = await session.scalar(select(ChatMessage).join(ChatConversation).where(
+                ChatConversation.channel_id == CHANNEL, ChatConversation.sender_key == '',
+                ChatConversation.phone == phone, ChatMessage.direction == 'out',
+                ChatMessage.external_id == external_id).with_for_update())
+            if message:
+                business_chat = await conversation_for(session, phone, sender_key=sender_key)
+                message.conversation_id = business_chat.id
+                if (business_chat.last_message_at is None
+                        or aware(message.created_at) > aware(business_chat.last_message_at)):
+                    business_chat.last_message_at = message.created_at
         if message:
             await apply_receipt(session, message)
             await after_send(session, message)
     elif event['type'] == 'message':
-        conversation = await conversation_for(session, phone, event.get('name'))
+        conversation = await conversation_for(session, phone, event.get('name'), sender_key=sender_key)
         message = await session.scalar(select(ChatMessage).where(
             ChatMessage.conversation_id == conversation.id, ChatMessage.external_id == external_id))
         request_id = event.get('request_id')
@@ -316,7 +332,7 @@ async def adopt_old_media(factory) -> int:
     async with factory() as session:
         rows = (await session.execute(select(ChatMessage.id, ChatMessage.external_id, ChatConversation.phone)
             .join(ChatConversation, ChatConversation.id == ChatMessage.conversation_id).where(
-            ChatConversation.channel_id == CHANNEL, ChatMessage.media_id.is_(None),
+            ChatConversation.channel_id == CHANNEL, ChatConversation.sender_key == '', ChatMessage.media_id.is_(None),
             ChatMessage.media_kind.is_(None),
             ChatMessage.external_id.is_not(None), ChatMessage.created_at >= since,
             or_(*[ChatMessage.body.like(f'[{label}: consultar en el teléfono]%') for label in PLACEHOLDERS]))
@@ -376,7 +392,8 @@ async def tick(factory):
             continue
         await gateway.call('/events/ack', {'sequences': [event['seq']]})
     async with factory() as session:
-        ids = list((await session.scalars(select(ChatMessage.id).where(
+        ids = list((await session.scalars(select(ChatMessage.id).join(ChatConversation).where(
+            ChatConversation.channel_id == CHANNEL, ChatConversation.sender_key == active_sender(),
             ChatMessage.wa_request_id.is_not(None), ChatMessage.status.in_(['queued', 'sending']))
             .order_by(ChatMessage.id).limit(25))).all())
     # Return to inbound import regularly even when the outbox is full. One send

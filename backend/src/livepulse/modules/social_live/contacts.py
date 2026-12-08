@@ -98,9 +98,10 @@ async def set_status(session, registry_id: int, actor: str, status: str, *,
         from sqlalchemy import select
 
         from ..chat.models import ChatConversation
+        from ..chat.sender import visible_sender
         from ..crm.funnels import enter_qualified
 
         for conversation_id in (await session.scalars(select(ChatConversation.id).where(
-                ChatConversation.phone == row.phone))).all():
+                visible_sender(), ChatConversation.phone == row.phone))).all():
             await enter_qualified(session, conversation_id)
     return row

@@ -8,6 +8,7 @@ from uuid import uuid4
 from sqlalchemy import select
 
 from ..chat.models import ChatConversation
+from ..chat.sender import sender_for
 from ..chat.service import utcnow
 from ..whatsapp import service as whatsapp
 from .models import ChatScheduled
@@ -24,6 +25,9 @@ async def tick(factory, now: datetime | None = None) -> int:
             .order_by(ChatScheduled.send_at).limit(25).with_for_update(skip_locked=True))).all()
         for item in due:
             conversation = await session.get(ChatConversation, item.conversation_id)
+            if conversation.sender_key != sender_for(conversation.channel_id):
+                item.status, item.detail = 'cancelled', 'La conversación pertenece a otro remitente.'
+                continue
             registry = await whatsapp.registry_for(session, conversation, lock=True)
             owner = registry.advisor_id if registry else conversation.advisor_id
             if owner != item.author_id:

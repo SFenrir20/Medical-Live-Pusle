@@ -61,3 +61,15 @@ def test_the_date_in_every_way_it_is_written(text, expected):
 def test_branch_names_compare_without_accents_or_punctuation():
     assert plain('  San  Isidro / Lince ') == 'san isidro lince'
     assert plain('SJM.') == 'sjm' and plain('Ate Vitarte') == 'ate vitarte'
+
+
+@pytest.mark.parametrize('lines', [
+    ['*Fecha*: 1-8', '*Hora*: 3pm a 4pm', '*Sede*: SJM'],
+    ['*Fecha:* 1-8', '*Hora:* 3pm a 4pm', '*Sede:* SJM'],
+    ['Fecha: *1-8*', 'Hora: _3pm a 4pm_', 'Sede: *SJM*'],
+    ['📌 *_Fecha_*: 1-8', '🕐 ~Hora~: 3pm a 4pm', '`Sede`: SJM'],
+])
+def test_whatsapp_formatting_never_hides_a_confirmation(lines):
+    found = parse_appointment(chr(10).join(lines), TODAY)
+    assert found is not None
+    assert (found.site_text, found.date_text, found.hour_text) == ('SJM', '1-8', '3pm a 4pm')

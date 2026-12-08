@@ -27,7 +27,7 @@ from sqlalchemy import select
 from ...shared.config import settings
 from ...shared.db import get_session
 from ..chat import dm
-from ..chat.models import ChatMessage
+from ..chat.models import ChatConversation, ChatMessage
 from . import cloud_api, service
 from .models import WaTemplate
 
@@ -80,7 +80,11 @@ def failures_of(payload: dict) -> list[tuple[str, int | None]]:
     out = []
     for entry in payload.get('entry') or []:
         for change in entry.get('changes') or []:
-            for status in (change.get('value') or {}).get('statuses') or []:
+            value = change.get('value') or {}
+            if (not settings.wa_cloud_phone_number_id
+                    or (value.get('metadata') or {}).get('phone_number_id') != settings.wa_cloud_phone_number_id):
+                continue
+            for status in value.get('statuses') or []:
                 if status.get('status') == 'failed' and status.get('id'):
                     code = ((status.get('errors') or [{}])[0]).get('code')
                     out.append((status['id'], code if isinstance(code, int) else None))
@@ -109,7 +113,7 @@ def events_of(payload: dict) -> list[dict]:
             value = change.get('value') or {}
             if change.get('field') != 'messages' or value.get('messaging_product') != 'whatsapp':
                 continue
-            if wanted and (value.get('metadata') or {}).get('phone_number_id') != wanted:
+            if not wanted or (value.get('metadata') or {}).get('phone_number_id') != wanted:
                 continue                                    # another number of the same account
             names = {c.get('wa_id'): (c.get('profile') or {}).get('name')
                      for c in value.get('contacts') or []}
@@ -227,8 +231,10 @@ async def receive(request: Request, session=Depends(get_session)):
         if row is not None:
             row.status = state
     for wamid, code in failures_of(payload):
-        message = await session.scalar(select(ChatMessage).where(ChatMessage.external_id == wamid,
-                                                                 ChatMessage.direction == 'out'))
+        message = await session.scalar(select(ChatMessage).join(ChatConversation).where(
+            ChatConversation.channel_id == service.CHANNEL,
+            ChatConversation.sender_key == settings.wa_cloud_phone_number_id,
+            ChatMessage.external_id == wamid, ChatMessage.direction == 'out'))
         if message is not None:
             message.status = 'blocked'
             message.error = cloud_api.explain(400, {'error': {'code': code}}).message
@@ -236,7 +242,7 @@ async def receive(request: Request, session=Depends(get_session)):
     for event in events_of(payload):
         try:
             async with session.begin_nested():
-                await service.ingest(session, event)
+                await service.ingest(session, event, sender_key=settings.wa_cloud_phone_number_id)
             done += 1
         except service.MirrorEventError as exc:
             # A bad item must not make Meta resend the whole delivery for days: it is skipped.

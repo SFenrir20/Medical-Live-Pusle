@@ -49,6 +49,7 @@ class ChatConversation(Base):
     __tablename__ = 'chat_conversations'
     id = Column(PK_BIG, primary_key=True, autoincrement=True)
     channel_id = Column(String(32), ForeignKey('chat_channels.id'), nullable=False)
+    sender_key = Column(String(64), nullable=False, server_default='')
     phone = Column(String(20))                               # E.164; empty for Messenger / Instagram
     contact_ref = Column(String(64))                         # the person's id on Messenger / Instagram
     contact_name = Column(String(128))
@@ -74,7 +75,7 @@ class ChatConversation(Base):
     created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
 
     __table_args__ = (
-        UniqueConstraint('channel_id', 'phone', name='uq_chat_conversation_phone'),
+        UniqueConstraint('channel_id', 'sender_key', 'phone', name='uq_chat_conversation_phone'),
         UniqueConstraint('channel_id', 'contact_ref', name='uq_chat_conversation_ref'),
         Index('ix_chat_conversations_last', 'last_message_at'),
         Index('ix_chat_conversations_site', 'site_id'),

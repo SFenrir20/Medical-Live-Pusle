@@ -14,6 +14,7 @@ from sqlalchemy import func, select
 
 from .channels import CAPABILITIES
 from .models import ChatChannel, ChatConversation, ChatMessage, OptOut
+from .sender import sender_for
 
 DEFAULTS: dict[str, dict] = {
     'simulator': {
@@ -96,6 +97,8 @@ async def check_outbound(session, channel: ChatChannel, conversation: ChatConver
                          author_kind: str, now: datetime, *, broadcast: bool = False) -> None:
     """Raise PolicyViolation if this message may not be sent. People (agents) are only held
     to the channel being active and to the provider's reply window."""
+    if conversation.sender_key != sender_for(conversation.channel_id):
+        raise PolicyViolation('sender_changed', 'Esta conversación pertenece a otro remitente.')
     policy = effective(channel)
     if channel.status != 'active':
         raise PolicyViolation('channel_disabled', 'El canal está deshabilitado.')
