@@ -268,7 +268,13 @@ export function BroadcastsTab({
   const quoteKeys = (Object.keys(quoteLabels) as QuoteField[]).filter((key) =>
     variables.some((value) => value.includes(`{{${key}}}`)));
   const needsQuotes = quoteKeys.length > 0 && channels.find((c) => c.id === form.channel_id)?.kind === "whatsapp_cloud";
-  const audience = {
+  const [direct, setDirect] = useState(false);
+  const [numbers, setNumbers] = useState("");
+  const [confirmed, setConfirmed] = useState(false);
+  const directMode = direct && channels.find((c) => c.id === form.channel_id)?.kind === "whatsapp_cloud";
+  const phones = needsQuotes ? quotes.map((r) => r.telefono) : numbers.split(/[\n,;]+/).map((p) => p.trim()).filter(Boolean);
+  const directReady = !directMode || (phones.length > 0 && confirmed);
+  const audience = directMode ? { direct_phones: phones, consent_confirmed: confirmed } : {
     ...(needsQuotes ? { phones: quotes.map((row) => row.telefono) } : {}),
     statuses,
     exclude_contacted_days: excludeDays,
@@ -340,6 +346,9 @@ export function BroadcastsTab({
           : {}),
       });
       setCreating(false);
+      setNumbers("");
+      setConfirmed(false);
+      setDirect(false);
       setQuotes([]);
       setPreview(null);
       setForm({ ...form, name: "", body: "" });
@@ -470,7 +479,7 @@ export function BroadcastsTab({
                 <Field label="Excel de cotizaciones" hint={`Primera hoja: telefono, ${quoteKeys.join(", ")}. Una fila por teléfono. Incluye la moneda en el monto.`}>
                   <input type="file" accept=".xlsx,.xls" disabled={readingQuotes} onChange={async (e) => {
                     const file = e.target.files?.[0];
-                    setQuotes([]); setPreview(null); setError("");
+                    setQuotes([]); setConfirmed(false); setPreview(null); setError("");
                     if (!file) return;
                     setReadingQuotes(true);
                     try {
@@ -505,8 +514,25 @@ export function BroadcastsTab({
           )}
           <div>
             <span className="text-xs font-bold">3 · Audiencia</span>
+            {official && <select className={inputClass} aria-label="Origen de destinatarios"
+              value={direct ? "direct" : "crm"} onChange={(e) => {
+                setDirect(e.target.value === "direct"); setConfirmed(false); setPreview(null);
+              }}>
+              <option value="crm">Contactos del CRM</option>
+              <option value="direct">Números nuevos</option>
+            </select>}
+            {directMode && (
+              <div className="mt-3 grid gap-2">
+                {needsQuotes ? <p>Se usarán los números del Excel de cotizaciones.</p> :
+                  <Field label="Números de WhatsApp" hint="Uno por línea o separados por comas. Para otros países incluye el código internacional.">
+                    <textarea className={inputClass} rows={4} value={numbers}
+                      onChange={(e) => { setNumbers(e.target.value); setPreview(null); setConfirmed(false); }} />
+                  </Field>}
+                <label><input type="checkbox" checked={confirmed} onChange={(e) => { setConfirmed(e.target.checked); setPreview(null); }} /> Confirmo que estas personas autorizaron recibir mensajes de Medical por WhatsApp.</label>
+              </div>
+            )}
             <div className="mt-2 flex flex-wrap items-center gap-2">
-              {AUDIENCE_STATUSES.map(([value, label]) => {
+              {!directMode && AUDIENCE_STATUSES.map(([value, label]) => {
                 const on = statuses.includes(value);
                 return (
                   <button
@@ -521,7 +547,7 @@ export function BroadcastsTab({
                   </button>
                 );
               })}
-              <label className="ml-2 flex items-center gap-2 text-xs text-muted">
+              {!directMode && <label className="ml-2 flex items-center gap-2 text-xs text-muted">
                 Excluir contactados en los últimos
                 <input
                   type="number"
@@ -532,19 +558,19 @@ export function BroadcastsTab({
                   onChange={(e) => setExcludeDays(Number(e.target.value))}
                 />{" "}
                 días
-              </label>
-              <button type="button" className={ghostButtonClass} disabled={needsQuotes && (!quotes.length || readingQuotes)} onClick={() => void runPreview()}>
+              </label>}
+              <button type="button" className={ghostButtonClass} disabled={!directReady || (needsQuotes && (!quotes.length || readingQuotes))} onClick={() => void runPreview()}>
                 Ver a cuántas personas llega
               </button>
             </div>
-            <label className="mt-3 flex items-center gap-2 text-xs text-ink">
+            {!directMode && <label className="mt-3 flex items-center gap-2 text-xs text-ink">
               <input
                 type="checkbox"
                 checked={requireConsent}
                 onChange={(e) => setRequireConsent(e.target.checked)}
               />
               Solo contactos que autorizaron WhatsApp (se marca en la ficha del contacto)
-            </label>
+            </label>}
             <p className="mt-2 text-[11px] text-muted">
               Siempre se excluye a quien pidió no recibir mensajes.
             </p>
@@ -564,7 +590,7 @@ export function BroadcastsTab({
             disabled={
               !form.name.trim() ||
               (official ? !templateReady : !form.body.trim()) ||
-              !statuses.length
+              !directReady || (!directMode && !statuses.length)
             }
             onClick={() => void create()}
           >
