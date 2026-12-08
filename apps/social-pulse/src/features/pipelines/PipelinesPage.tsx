@@ -12,10 +12,9 @@ import {
 } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 import { AppNav } from "@/features/shell/AppNav";
-import { chatApi, type ConversationItem, type LiveLead, problem } from "@/features/chats/api";
+import { chatApi, type ConversationItem, problem } from "@/features/chats/api";
 import { ConversationDialog } from "@/features/chats/ConversationDialog";
 import { pollVisible } from "@/features/chats/polling";
-import { LivePanel } from "@/features/chats/LivePanel";
 import {
   type Board,
   type Card,
@@ -134,9 +133,6 @@ export function PipelinesPage() {
   const [over, setOver] = useState<number | null>(null);
   const [loadingMore, setLoadingMore] = useState<number | null>(null);
   const [chat, setChat] = useState<{ id: number; item: ConversationItem | null } | null>(null);
-  const [leads, setLeads] = useState<LiveLead[]>([]);
-  const [liveOpen, setLiveOpen] = useState(false);
-  const [opening, setOpening] = useState(false);
   const expanded = useRef(new Set<number>());
   const currentRef = useRef(current);
   currentRef.current = current;
@@ -219,20 +215,17 @@ export function PipelinesPage() {
     };
   }, [mayRead, current, refresh]);
 
+  // A link with ?phone=+51… (from the LIVE visor) opens that conversation over the board.
+  const linked = useRef(false);
   useEffect(() => {
-    if (!mayRead) return;
-    let stopped = false;
-    const load = () =>
-      void chatApi
-        .liveLeads()
-        .then((rows) => !stopped && setLeads(rows))
-        .catch(() => undefined);
-    load();
-    const timer = window.setInterval(() => !document.hidden && load(), 15000);
-    return () => {
-      stopped = true;
-      window.clearInterval(timer);
-    };
+    if (!mayRead || linked.current) return;
+    linked.current = true;
+    const phone = new URLSearchParams(window.location.search).get("phone")?.trim();
+    if (!phone) return;
+    void chatApi
+      .openPhone(phone)
+      .then(({ id }) => setChat({ id, item: null }))
+      .catch((e) => setError(problem(e)));
   }, [mayRead]);
 
   const act = async (work: () => Promise<unknown>) => {
@@ -262,20 +255,6 @@ export function PipelinesPage() {
     if (id) void act(() => funnelApi.removeCard(id, card.id));
   };
   const open = (card: Card) => setChat({ id: card.id, item: card });
-  // A phone from the TikTok LIVE panel opens its conversation in the same window.
-  const openPhone = async (phone: string) => {
-    setOpening(true);
-    setError("");
-    try {
-      const { id } = await chatApi.openPhone(phone);
-      setLiveOpen(false);
-      setChat({ id, item: null });
-    } catch (e) {
-      setError(problem(e));
-    } finally {
-      setOpening(false);
-    }
-  };
   const more = async (column: Column) => {
     if (!current) return;
     setLoadingMore(column.id);
@@ -428,13 +407,6 @@ export function PipelinesPage() {
           >
             <Filter size={14} /> Solo míos
           </button>
-          <button
-            type="button"
-            onClick={() => setLiveOpen(true)}
-            className="rounded-xl border border-line bg-white px-3 py-2 text-xs font-bold text-primary min-[80rem]:hidden"
-          >
-            TikTok LIVE
-          </button>
           {!isDefault && funnel && (
             <button
               type="button"
@@ -546,9 +518,6 @@ export function PipelinesPage() {
             </section>
           ))}
         </main>
-        <div className="hidden w-[270px] shrink-0 overflow-hidden rounded-2xl border border-line bg-white min-[80rem]:flex [&>aside]:w-full [&>aside]:border-l-0">
-          <LivePanel leads={leads} onOpen={(phone) => void openPhone(phone)} opening={opening} />
-        </div>
       </div>
 
       {chat && (
@@ -559,18 +528,6 @@ export function PipelinesPage() {
           onClose={() => setChat(null)}
           onChanged={() => void refresh().catch(() => undefined)}
         />
-      )}
-      {liveOpen && (
-        <div className="fixed inset-0 z-40 flex flex-col bg-white min-[80rem]:hidden">
-          <button
-            type="button"
-            onClick={() => setLiveOpen(false)}
-            className="border-b border-line p-4 text-right text-primary"
-          >
-            Cerrar TikTok LIVE
-          </button>
-          <LivePanel leads={leads} onOpen={(phone) => void openPhone(phone)} opening={opening} />
-        </div>
       )}
       {dialog === "new" && (
         <NewFunnelDialog

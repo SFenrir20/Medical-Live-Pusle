@@ -172,15 +172,6 @@ export type ContactRow = ConversationItem & {
   message: string | null;
 };
 export type TeamMember = { id: string; name: string; role: string };
-export type LiveLead = {
-  id: number;
-  user: string | null;
-  message: string | null;
-  phone: string | null;
-  enteredAt: string;
-  statusCode: Stage;
-  isMine: boolean;
-};
 
 const get = async <T>(url: string, params?: object, signal?: AbortSignal) =>
   (await apiClient.get<T>(url, { params, signal })).data;
@@ -291,12 +282,6 @@ export const chatApi = {
       ...(stage ? { stage } : {}),
     }),
   team: () => get<{ items: TeamMember[] }>("/team").then((r) => r.items),
-  liveLeads: () =>
-    get<{ items: LiveLead[] }>("/inbox", {
-      phone_only: true,
-      limit: 15,
-      exclude_discarded: true,
-    }).then((r) => r.items),
 };
 
 export function problem(

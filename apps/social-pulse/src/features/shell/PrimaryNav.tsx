@@ -1,7 +1,7 @@
 import { useAuth } from "@/context/AuthContext";
 
 export function PrimaryNav({
-  active = "Pulso",
+  active = "Embudos",
   marketing,
 }: {
   active?: string;
@@ -12,7 +12,6 @@ export function PrimaryNav({
     (marketing ?? user?.screens.includes("marketing")) &&
     user?.permissions.includes("automation:read");
   const links = [
-    ["/", "Pulso"],
     ...(user?.permissions.includes("wa:read") ? [["/embudos", "Embudos"]] : []),
     ["/contactos", "Contactos"],
     ...(tools ? [["/tools", "TOOLS"]] : []),

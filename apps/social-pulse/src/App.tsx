@@ -3,7 +3,6 @@ import { LogOut, ShieldAlert } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 import { BrandLogo } from "@/features/auth/BrandLogo";
 import { LoginScreen } from "@/features/auth/LoginScreen";
-import { Dashboard } from "@/features/dashboard/Dashboard";
 import { TikTokConnection } from "@/features/integrations/TikTokConnection";
 import { PipelinesPage } from "@/features/pipelines/PipelinesPage";
 import { SettingsPage } from "@/features/shell/SettingsPage";
@@ -54,7 +53,7 @@ function AccessProblem({
 }
 
 export default function App() {
-  const { user, isAuthenticated, isLoading, error, reload, logout } = useAuth();
+  const { isAuthenticated, isLoading, error, reload, logout } = useAuth();
   const retiredInbox = /^\/(bandeja|whatsapp)\/?$/.test(window.location.pathname);
 
   useEffect(() => {
@@ -81,14 +80,11 @@ export default function App() {
   }
 
   if (!isAuthenticated) return <LoginScreen />;
-  if (window.location.pathname === "/embudos") return <PipelinesPage />;
-  if (user?.role === "asesor" && window.location.pathname === "/") return <PipelinesPage />;
   if (["/tools", "/crm"].includes(window.location.pathname)) return <CrmPage />;
   if (window.location.pathname === "/contactos") return <ContactsPage />;
   if (window.location.pathname === "/ajustes") return <SettingsPage />;
-  return window.location.pathname === "/integraciones/tiktok" ? (
-    <TikTokConnection />
-  ) : (
-    <Dashboard />
-  );
+  // Official TikTok account connection (TikTok sends the login back to this path).
+  if (window.location.pathname === "/integraciones/tiktok") return <TikTokConnection />;
+  // The funnels are the home of the CRM. The TikTok LIVE visor is a separate application.
+  return <PipelinesPage />;
 }
