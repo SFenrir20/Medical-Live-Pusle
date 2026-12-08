@@ -25,6 +25,14 @@ WORDED_DATE = re.compile(r'(\d{1,2})\s*(?:de\s+)?(' + '|'.join(MONTHS) + r')(?:\
 TIME = re.compile(r'(\d{1,2})(?::(\d{2}))?\s*(a\.?\s?m\.?|p\.?\s?m\.?)?(?![\d])', re.IGNORECASE)
 
 
+# WhatsApp formatting marks: *bold*, ~strikethrough~, `code`, and _italics_ around words.
+FORMATTING = re.compile(r'[*~`]|(?<![A-Za-z0-9])_|_(?![A-Za-z0-9])')
+
+
+def unformatted(text: str) -> str:
+    return FORMATTING.sub('', text)
+
+
 def plain(text: str) -> str:
     """Lower case, no accents or punctuation: how a branch name is compared."""
     folded = unicodedata.normalize('NFKD', text).encode('ascii', 'ignore').decode()
@@ -102,7 +110,7 @@ def parse_day(text: str, today: date) -> date | None:
 
 def parse_appointment(text: str, today: date) -> Appointment | None:
     fields = {}
-    for name, value in LABEL.findall(text or ''):
+    for name, value in LABEL.findall(unformatted(text or '')):
         fields.setdefault(name.lower(), value.strip())
     if not {'sede', 'fecha', 'hora'} <= fields.keys():
         return None

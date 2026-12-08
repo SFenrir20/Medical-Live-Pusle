@@ -25,6 +25,8 @@ function Detail({ id, canManage, onBack }: { id: number; canManage: boolean; onB
   const [b, setB] = useState<Broadcast | null>(null);
   const [notice, setNotice] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
   const [testPhone, setTestPhone] = useState("");
+  const [testing, setTesting] = useState(false);
+  const [starting, setStarting] = useState(false);
   const [confirm, setConfirm] = useState("");
 
   const load = useCallback(async () => {
@@ -52,6 +54,9 @@ function Detail({ id, canManage, onBack }: { id: number; canManage: boolean; onB
     }
   };
   const pending = b.recipients_by_status?.pending ?? 0;
+  const startHint = b.missing_image_for ? "Adjunta la imagen de la plantilla para continuar."
+    : pending === 0 ? "La campaña tiene 0 destinatarios pendientes."
+    : confirm.trim() !== String(pending) ? `Escribe ${pending} para habilitar el envío.` : "";
   const percent = b.total ? Math.round(((b.sent + b.skipped + b.failed) / b.total) * 100) : 0;
   return (
     <Section
@@ -120,12 +125,15 @@ function Detail({ id, canManage, onBack }: { id: number; canManage: boolean; onB
                 <button
                   type="button"
                   className={ghostButtonClass}
-                  disabled={!testPhone.trim() || !!b.missing_image_for}
-                  onClick={() =>
-                    void act(() => api.testBroadcast(b.id, testPhone), "Prueba enviada.")
-                  }
+                  disabled={testing || !testPhone.trim() || !!b.missing_image_for}
+                  aria-busy={testing}
+                  onClick={async () => {
+                    setTesting(true);
+                    try { await act(() => api.testBroadcast(b.id, testPhone), "Prueba enviada."); }
+                    finally { setTesting(false); }
+                  }}
                 >
-                  Enviar
+                  {testing ? "Enviando prueba…" : "Enviar"}
                 </button>
               </div>
             </div>
@@ -146,13 +154,17 @@ function Detail({ id, canManage, onBack }: { id: number; canManage: boolean; onB
                   <button
                     type="button"
                     className={`${buttonClass} mt-2`}
-                    disabled={pending === 0 || confirm.trim() !== String(pending) || !!b.missing_image_for}
-                    onClick={() =>
-                      void act(() => api.startBroadcast(b.id, Number(confirm)), "Envío iniciado.")
-                    }
+                    disabled={starting || !!startHint}
+                    aria-busy={starting}
+                    onClick={async () => {
+                      setStarting(true);
+                      try { await act(() => api.startBroadcast(b.id, Number(confirm)), "Solicitud registrada."); }
+                      finally { setStarting(false); }
+                    }}
                   >
-                    {b.status === "paused" ? "Reanudar con confirmación" : "Iniciar envío"}
+                    {starting ? "Registrando solicitud…" : b.status === "paused" ? "Reanudar con confirmación" : "Iniciar envío"}
                   </button>
+                  {startHint && <p className="mt-2 text-xs text-muted">{startHint}</p>}
                 </div>
               )}
               <div className="mt-3 flex flex-wrap gap-2">
