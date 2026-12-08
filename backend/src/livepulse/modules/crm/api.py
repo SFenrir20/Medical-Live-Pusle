@@ -14,11 +14,11 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
-from sqlalchemy import and_, case, exists, func, or_, select
+from sqlalchemy import String, and_, case, cast, exists, func, or_, select
 
 from ...shared.config import settings
 from ...shared.db import get_session
-from ..automation.models import Broadcast, Flow
+from ..automation.models import AutomationAudit, Broadcast, Flow
 from ..chat.models import ChatConversation, ChatMessage, OptOut
 from ..chat.sender import visible_sender
 from ..chat.service import aware, utcnow
@@ -71,6 +71,19 @@ def visible_conversations(who):
     query = select(ChatConversation, PhoneRegistry).outerjoin(
         PhoneRegistry, PhoneRegistry.phone == ChatConversation.phone).where(
         visible_sender(), ChatConversation.channel_id.in_(wa_api.INBOX_CHANNELS))
+    if settings.wa_send_via == 'cloud':
+        me = who['user_id']
+        launched = select(AutomationAudit.entity_id).where(
+            AutomationAudit.entity == 'broadcast', AutomationAudit.action == 'start',
+            AutomationAudit.actor == me)
+        sent = exists(select(ChatMessage.id).where(
+            ChatMessage.conversation_id == ChatConversation.id, ChatMessage.direction == 'out',
+            ChatMessage.status.in_(('sent', 'delivered', 'read')),
+            or_(and_(ChatMessage.author_kind == 'agent', ChatMessage.author_id == me),
+                and_(ChatMessage.broadcast_id.is_not(None), ChatMessage.author_id == me),
+                and_(ChatMessage.author_id == 'broadcast:' + cast(ChatMessage.broadcast_id, String),
+                     cast(ChatMessage.broadcast_id, String).in_(launched)))))
+        query = query.where(ChatConversation.channel_id == wa.CHANNEL, sent)
     if 'wa:read_all' not in perms(who):
         query = query.where(sites.visible_to(who['user_id'], owner_expr()))
     return query
@@ -515,6 +528,16 @@ async def contacts(q: str = Query('', max_length=100),
     """The patient base: LIVE contacts (with their WhatsApp conversation, if there is one) and
     WhatsApp-only numbers, most recent activity first."""
     me = who['user_id']
+    if settings.wa_send_via == 'cloud':
+        query = matching(visible_conversations(who), q)
+        if stage:
+            query = query.where(func.coalesce(PhoneRegistry.status, ChatConversation.stage) == stage)
+        rows = (await session.execute(query.order_by(ChatConversation.last_message_at.desc().nullslast(),
+            ChatConversation.id.desc()).offset(offset).limit(limit + 1))).all()
+        items = await build_items(session, rows[:limit], who)
+        return {'items': [{**item, 'conversation_id': item['id'],
+                           'message': item['last']['body'] if item['last'] else None} for item in items],
+                'has_more': len(rows) > limit}
     needle = q.strip().lower()[:100]
     join = and_(ChatConversation.phone == PhoneRegistry.phone,
                 visible_sender(), ChatConversation.channel_id == wa.CHANNEL)
@@ -598,7 +621,6 @@ async def summary(who=Depends(reader), session=Depends(get_session)):
         total = total.outerjoin(ChatConversation, and_(
             ChatConversation.phone == PhoneRegistry.phone,
             ChatConversation.channel_id == wa.CHANNEL, visible_sender())).where(visible)
-    contacts_total = await session.scalar(total) or 0
     opted = select(OptOut.phone)
     ready = select(func.count()).select_from(ChatConsent).where(
         ChatConsent.status == 'granted', ~ChatConsent.phone.in_(opted))
@@ -606,7 +628,12 @@ async def summary(who=Depends(reader), session=Depends(get_session)):
         visible_sender(), ChatConversation.channel_id.in_(wa_api.INBOX_CHANNELS), ChatConversation.archived.is_(False))
     if 'wa:read_all' not in perms(who):
         in_chat = in_chat.where(sites.visible_to(who['user_id'], ChatConversation.advisor_id))
-    result = {'contacts': contacts_total, 'ready_for_whatsapp': await session.scalar(ready) or 0,
+    if settings.wa_send_via == 'cloud':
+        personal = visible_conversations(who)
+        total = select(func.count()).select_from(personal.subquery())
+        in_chat = select(func.count()).select_from(personal.where(ChatConversation.archived.is_(False)).subquery())
+        ready = ready.where(ChatConsent.phone.in_(personal.with_only_columns(ChatConversation.phone)))
+    result = {'contacts': await session.scalar(total) or 0, 'ready_for_whatsapp': await session.scalar(ready) or 0,
               'conversations': await session.scalar(in_chat) or 0, 'campaigns': None,
               'automations': None}
     if 'automation:read' in perms(who):

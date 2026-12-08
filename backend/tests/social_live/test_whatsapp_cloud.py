@@ -103,7 +103,9 @@ async def test_a_signed_message_becomes_a_conversation_and_a_replay_changes_noth
         assert (rows[0].direction, rows[0].body, rows[0].external_id) == (
             'in', 'Hola, quisiera una cita', 'wamid.AAA')
     listed = (await client.get('/api/crm/conversations', headers={'Authorization': 'Bearer sup'})).json()
-    item = listed['items'][0]
+    assert listed['items'] == []
+    item = (await client.get(f'/api/crm/conversations/{rows[0].conversation_id}',
+                             headers={'Authorization': 'Bearer sup'})).json()
     assert (item['phone'], item['name'], item['unread']) == ('+51987654321', 'Rosa Quispe', 1)
     assert item['last']['body'] == 'Hola, quisiera una cita' and item['waiting'] is True
 
@@ -166,6 +168,11 @@ async def test_personal_chat_and_cloud_chat_with_same_recipient_are_separate(env
         old.unread = 48
         old_id = old.id
     await post(client, delivery(messages=[text()]))
+    async with factory() as session, session.begin():
+        current = await service.conversation_for(session, '+51987654321')
+        outgoing = ChatMessage(conversation_id=current.id, author_kind='agent', author_id='sup',
+                               direction='out', status='sent', body='Hola', external_id='wamid.OUT')
+        session.add(outgoing)
     headers = {'Authorization': 'Bearer sup'}
     listed = (await client.get('/api/crm/conversations', headers=headers)).json()['items']
     assert [(c['name'], c['unread']) for c in listed] == [('Rosa Quispe', 1)]

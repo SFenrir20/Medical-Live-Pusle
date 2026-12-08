@@ -664,7 +664,7 @@ async def test_broadcast(broadcast_id: int, body: TestSendIn, who=Depends(manage
                          session=Depends(get_session)):
     broadcast = await _get(session, Broadcast, broadcast_id, 'Difusión')
     try:
-        message = await broadcasts.test_send(session, broadcast, body.phone)
+        message = await broadcasts.test_send(session, broadcast, body.phone, actor=who['user_id'])
     except PolicyViolation as problem:
         await session.commit()
         raise HTTPException(409, problem.message) from None

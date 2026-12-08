@@ -210,7 +210,7 @@ async def create(session, actor: str, name: str, channel_id: str, body: str,
     return broadcast
 
 
-async def test_send(session, broadcast: Broadcast, phone: str, now: datetime | None = None):
+async def test_send(session, broadcast: Broadcast, phone: str, now: datetime | None = None, *, actor: str | None = None):
     """The message exactly as a recipient would get it, to ONE number (it counts against the
     same policy, so on the mirror the number must be in the test list)."""
     from ..chat.service import normalize
@@ -227,7 +227,7 @@ async def test_send(session, broadcast: Broadcast, phone: str, now: datetime | N
                                recipient.quote_fields if recipient else None) if chosen else None
     return await send_message(session, conversation,
                               message['body'] if message else render(broadcast.body, conversation.contact_name),
-                              author_kind='bot', author_id='broadcast:test',
+                              author_kind='bot', author_id=actor or 'broadcast:test',
                               broadcast_id=broadcast.id, now=now, template=message)
 
 
