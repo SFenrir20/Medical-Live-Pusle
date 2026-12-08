@@ -474,3 +474,26 @@ async def test_imported_image_template_can_test_with_empty_audience(env, cloud, 
     assert res.status_code == 200, res.text
     assert (await client.get(path, headers=auth('sup'))).json()['image_url']
     assert (await client.post(path + '/test', headers=auth('sup'), json={'phone': PHONE})).status_code == 200
+
+
+async def test_direct_numbers_preview_and_dispatch_without_crm_contacts(env, cloud, meta):
+    client, factory = env
+    await sync(client)
+    async with factory() as s, s.begin():
+        await service.ensure_channel(s)
+        (await s.get(ChatChannel, service.CHANNEL)).policy = {'min_delay_s': 0}
+        s.add(OptOut(phone='+51987654322', reason='Baja'))
+    path = f'{AUTO}/broadcasts'
+    audience = {'direct_phones': ['987654321', '+51 987 654 321', '+51987654322']}
+    draft = {'name': 'Prueba directa', 'channel_id': service.CHANNEL, 'template_name': 'promo_octubre',
+             'template_language': 'es', 'template_variables': ['Paciente'], 'audience': audience}
+    assert (await client.post(path, headers=auth('sup'), json=draft)).status_code == 422
+    audience['consent_confirmed'] = True
+    preview = await client.post(path + '/preview', headers=auth('sup'), json={'audience': audience})
+    assert preview.json()['count'] == 1, preview.text
+    response = await client.post(path, headers=auth('sup'), json=draft)
+    assert response.status_code == 201 and response.json()['total'] == 1, response.text
+    bid = response.json()['id']
+    assert (await client.post(f'{path}/{bid}/start', headers=auth('sup'), json={'confirm_total': 1})).status_code == 200
+    assert await sender.tick(factory) == 1
+    assert [item[0] for item in meta.templates] == ['+51987654321']

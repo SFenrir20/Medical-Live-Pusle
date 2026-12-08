@@ -27,7 +27,7 @@ HARD_STOP = {'broadcasts_disabled', 'test_only', 'daily_cap', 'channel_disabled'
              'channel_unavailable', 'template_unavailable'}
 PER_PERSON = {'send_failed', 'send_unknown'}      # that person only: mark it and go on
 FILTERS = {'statuses', 'live_ids', 'sources', 'captured_from', 'captured_to',
-           'exclude_contacted_days', 'phones', 'require_consent'}
+           'exclude_contacted_days', 'phones', 'require_consent', 'direct_phones', 'consent_confirmed'}
 
 
 QUOTE_FIELDS = {'codigo_cotizacion', 'asesor', 'sede', 'monto_cotizacion'}
@@ -86,8 +86,35 @@ async def _audience_query(session, audience: dict, now: datetime):
     return query.order_by(PhoneRegistry.first_captured_at, PhoneRegistry.id)
 
 
+async def direct_recipients(session, audience):
+    from ..crm.models import ChatConsent
+    from ..social_live.service import normalize_phone
+
+    raw = audience['direct_phones']
+    if not isinstance(raw, list) or not 1 <= len(raw) <= MAX_AUDIENCE:
+        raise ValueError(f'Introduce entre 1 y {MAX_AUDIENCE} números.')
+    if audience.get('consent_confirmed') is not True:
+        raise ValueError('Confirma que estas personas autorizaron recibir mensajes de WhatsApp.')
+    phones = {}
+    for index, value in enumerate(raw, start=1):
+        if not isinstance(value, str) or not re.fullmatch(r'\+?[0-9 ()-]{8,28}', value.strip()):
+            raise ValueError(f'Revisa el teléfono en la posición {index}.')
+        digits = re.sub(r'[^0-9]', '', value)
+        phone = normalize_phone(value.strip())
+        if not phone or phone.lstrip('+') not in (digits, '51' + digits):
+            raise ValueError(f'Revisa el teléfono en la posición {index}.')
+        phones[phone] = None
+    blocked = set(await session.scalars(select(OptOut.phone).where(OptOut.phone.in_(phones))))
+    blocked.update(await session.scalars(select(ChatConsent.phone).where(
+        ChatConsent.phone.in_(phones), ChatConsent.status == 'revoked')))
+    return [(phone, None) for phone in phones if phone not in blocked]
+
+
 async def preview(session, audience: dict, now: datetime | None = None) -> dict:
     audience = clean_audience(audience)
+    if 'direct_phones' in audience:
+        rows = await direct_recipients(session, audience)
+        return {'count': len(rows), 'sample': [{'phone': p, 'name': n} for p, n in rows[:5]], 'capped': False}
     query = await _audience_query(session, audience, now or utcnow())
     total = await session.scalar(select(func.count()).select_from(query.subquery())) or 0
     sample = (await session.execute(query.limit(5))).all()
@@ -154,6 +181,18 @@ async def create(session, actor: str, name: str, channel_id: str, body: str,
         audience['phones'] = [phone for phone in quote_by_phone if phone in selected]
         if not audience['phones']:
             raise ValueError('Ninguna cotización coincide con los teléfonos seleccionados.')
+    if 'direct_phones' in audience:
+        if channel.kind != 'whatsapp_cloud':
+            raise ValueError('Selecciona WhatsApp Cloud para enviar a números nuevos.')
+        rows = await direct_recipients(session, audience)
+        if quote_by_phone and any(p not in quote_by_phone for p, _ in rows):
+            raise ValueError('Faltan cotizaciones para algunos números.')
+        if not rows:
+            raise ValueError('La lista no tiene destinatarios disponibles para el envío.')
+        audience = {'source': 'direct', 'consent_confirmed': True}
+    else:
+        rows = (await session.execute((await _audience_query(session, audience, utcnow()))
+                                      .limit(MAX_AUDIENCE))).all()
     now = utcnow()
     broadcast = Broadcast(name=name.strip()[:120], channel_id=channel_id, body=body.strip(),
                           audience=audience, status='draft', created_by=actor, created_at=now,
@@ -162,8 +201,6 @@ async def create(session, actor: str, name: str, channel_id: str, body: str,
                           template_variables=variables if chosen else None)
     session.add(broadcast)
     await session.flush()
-    rows = (await session.execute((await _audience_query(session, audience, now))
-                                  .limit(MAX_AUDIENCE))).all()
     session.add_all([BroadcastRecipient(broadcast_id=broadcast.id, phone=p, name=n, quote_fields=quote_by_phone.get(p))
                      for p, n in rows])
     if quote_by_phone:
