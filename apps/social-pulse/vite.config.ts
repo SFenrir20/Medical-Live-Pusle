@@ -98,7 +98,7 @@ function figmaSiteConfiguration(config: FigmaSiteConfiguration): Plugin {
   // El robot de Meta necesita permiso con su nombre: si no, recibe 403 y rechaza la URL de privacidad.
   const robotsTxt =
     config.robots?.index === false
-      ? 'User-agent: facebookexternalhit\nAllow: /\n\nUser-agent: *\nAllow: /privacidad.html\nDisallow: /\n'
+      ? 'User-agent: facebookexternalhit\nAllow: /\n\nUser-agent: *\nAllow: /privacidad.html\nAllow: /eliminacion-de-datos.html\nDisallow: /\n'
       : ''
 
   return {
