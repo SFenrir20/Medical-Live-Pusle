@@ -118,6 +118,7 @@ export const CHANNEL_LABEL = {
   whatsapp: "WhatsApp",
   messenger: "Messenger",
   instagram: "Instagram",
+  tiktok: "TikTok",
 } as const;
 
 /** What names a conversation: the person's name, else their phone, else the platform they wrote from. */

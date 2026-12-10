@@ -66,7 +66,7 @@ def owner_expr():
                 else_=ChatConversation.advisor_id)
 
 
-def visible_conversations(who, *, include_messenger=False):
+def visible_conversations(who, *, include_social=False):
     """Conversations of the WhatsApp channel this person may see, with their contact (if any)."""
     query = select(ChatConversation, PhoneRegistry).outerjoin(
         PhoneRegistry, PhoneRegistry.phone == ChatConversation.phone).where(
@@ -84,8 +84,8 @@ def visible_conversations(who, *, include_messenger=False):
                 and_(ChatMessage.author_id == 'broadcast:' + cast(ChatMessage.broadcast_id, String),
                      cast(ChatMessage.broadcast_id, String).in_(launched)))))
         channels = and_(ChatConversation.channel_id == wa.CHANNEL, sent)
-        if include_messenger:
-            channels = or_(channels, ChatConversation.channel_id == 'messenger')
+        if include_social:
+            channels = or_(channels, ChatConversation.channel_id.in_(wa_api.DM_CHANNELS))
         query = query.where(channels)
     if 'wa:read_all' not in perms(who):
         query = query.where(sites.visible_to(who['user_id'], owner_expr()))

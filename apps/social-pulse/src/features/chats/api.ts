@@ -6,7 +6,7 @@ import apiClient from "@/services/api";
 export type Stage = "new" | "contacted" | "qualified" | "discarded";
 export type Consent = "unknown" | "granted" | "revoked";
 
-export type Channel = "whatsapp" | "messenger" | "instagram";
+export type Channel = "whatsapp" | "messenger" | "instagram" | "tiktok";
 
 export type ConversationItem = {
   id: number;

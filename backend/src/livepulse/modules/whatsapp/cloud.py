@@ -165,7 +165,11 @@ def dm_text(message: dict) -> str:
 def dm_events_of(payload: dict) -> list[dict]:
     """Messages of a Messenger / Instagram delivery. Echoes are what the page itself sent."""
     out = []
+    account_id = (settings.meta_messenger_page_id if payload.get('object') == 'page'
+                  else settings.meta_instagram_account_id)
     for entry in payload.get('entry') or []:
+        if account_id and account_id != 'me' and str(entry.get('id')) != account_id:
+            continue
         for item in entry.get('messaging') or []:
             message = item.get('message')
             if not isinstance(message, dict) or not message.get('mid'):

@@ -43,7 +43,7 @@ export function Avatar({
   phone: string | null;
   size?: string;
   badge?: boolean;
-  channel?: "whatsapp" | "messenger" | "instagram";
+  channel?: "whatsapp" | "messenger" | "instagram" | "tiktok";
 }) {
   return (
     <span
@@ -58,7 +58,7 @@ export function Avatar({
               ? "bg-gradient-to-tr from-[#f9a825] via-[#e1306c] to-[#7b3fe4]"
               : channel === "messenger"
                 ? "bg-[#0084ff]"
-                : "bg-[#25d366]"
+                : channel === "tiktok" ? "bg-black" : "bg-[#25d366]"
           }`}
         >
           <svg viewBox="0 0 24 24" className="size-2.5 fill-white" aria-hidden>

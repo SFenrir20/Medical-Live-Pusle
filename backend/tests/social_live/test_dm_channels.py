@@ -169,3 +169,42 @@ async def test_messenger_inbound_visible_in_cloud_board_before_reply(env, meta, 
         page = (await client.get(f'{path}/stages/{stage["id"]}/cards',
                                  headers=auth('sup'), params=params)).json()
         assert [c['id'] for c in page['cards']] == [card['id']]
+
+
+async def test_tiktok_private_messages_and_channel_filter(env, meta, monkeypatch):
+    import time
+
+    client, _ = env
+    monkeypatch.setattr(settings, 'wa_send_via', 'cloud')
+    monkeypatch.setattr(settings, 'tiktok_messaging_app_secret', SECRET)
+    monkeypatch.setattr(settings, 'tiktok_messaging_business_id', 'business-1')
+
+    async def push(account, secret):
+        content = {'conversation_id': 'opaque+/=', 'message_id': 'msg-1', 'from': 'cliente',
+                   'timestamp': 1800000000000, 'type': 'text', 'text': {'body': 'Hola desde TikTok'}}
+        raw = json.dumps({'event': 'im_receive_msg', 'user_openid': account,
+                          'content': json.dumps(content)}).encode()
+        stamp = str(int(time.time()))
+        sig = hmac.new(secret.encode(), stamp.encode() + b'.' + raw, hashlib.sha256).hexdigest()
+        return await client.post('/api/integrations/tiktok/messages/webhook', content=raw,
+                                 headers={'TikTok-Signature': f't={stamp},s={sig}'})
+
+    assert (await push('business-1', 'wrong')).status_code == 403
+    assert (await push('another-business', SECRET)).json() == {'received': 0}
+    assert (await push('business-1', SECRET)).json() == {'received': 1}
+    assert (await push('business-1', SECRET)).json() == {'received': 0}
+    await send(client, 'instagram', inbound('Hola desde Instagram'))
+    await send(client, 'page', inbound('Hola desde Messenger'))
+    pipes = (await client.get(f'{CRM}/pipelines', headers=auth('sup'))).json()['items']
+    path = f'{CRM}/pipelines/{pipes[0]["id"]}'
+    for channel, count in [('all', 3), ('whatsapp', 0), ('instagram', 1), ('messenger', 1), ('tiktok', 1)]:
+        params = {'channel': channel}
+        board = (await client.get(f'{path}/board', params=params, headers=auth('sup'))).json()
+        stage = board['stages'][0]
+        page = (await client.get(f'{path}/stages/{stage["id"]}/cards', params=params, headers=auth('sup'))).json()
+        assert board['total'] == len(page['cards']) == count
+        if count == 1:
+            card, = stage['cards']
+            assert card['channel'] == channel
+            thread = (await client.get(f'{WA}/conversations/{card["id"]}', headers=auth('sup'))).json()
+            assert thread['messages'][0]['body'] == card['last']['body']

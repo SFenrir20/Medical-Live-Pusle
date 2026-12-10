@@ -382,7 +382,7 @@ export function CrmPage() {
       <>
         <AppNav />
         <main className="p-8">
-          TOOLS está disponible en la vista de marketing y supervisión.{" "}
+          Tools está disponible en la vista de marketing y supervisión.{" "}
           <a className="text-primary" href="/">
             Volver
           </a>
@@ -404,8 +404,8 @@ export function CrmPage() {
       <main className="mx-auto max-w-[1400px] px-4 py-6 sm:px-6 sm:py-8">
         <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
           <div>
-            <p className="flex items-center gap-2 text-xs font-bold uppercase tracking-[0.16em] text-primary">
-              <Link2 size={13} /> TOOLS
+            <p className="flex items-center gap-2 text-xs font-bold tracking-[0.16em] text-primary">
+              <Link2 size={13} /> Tools
             </p>
             <h1 className="mt-2 text-3xl font-bold tracking-tight sm:text-4xl">
               Herramientas de marketing

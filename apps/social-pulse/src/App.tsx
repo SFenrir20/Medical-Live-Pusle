@@ -6,6 +6,7 @@ import { LoginScreen } from "@/features/auth/LoginScreen";
 import { TikTokConnection } from "@/features/integrations/TikTokConnection";
 import { PipelinesPage } from "@/features/pipelines/PipelinesPage";
 import { SettingsPage } from "@/features/shell/SettingsPage";
+import { HomePage } from "@/features/shell/HomePage";
 import { CrmPage, ContactsPage } from "@/features/crm/CrmPage";
 
 function AccessProblem({
@@ -57,7 +58,7 @@ export default function App() {
   const retiredInbox = /^\/(bandeja|whatsapp)\/?$/.test(window.location.pathname);
 
   useEffect(() => {
-    if (retiredInbox) window.location.replace("/");
+    if (retiredInbox) window.location.replace("/embudos");
   }, [retiredInbox]);
 
   if (retiredInbox) return null;
@@ -85,6 +86,7 @@ export default function App() {
   if (window.location.pathname === "/ajustes") return <SettingsPage />;
   // Official TikTok account connection (TikTok sends the login back to this path).
   if (window.location.pathname === "/integraciones/tiktok") return <TikTokConnection />;
-  // The funnels are the home of the CRM. The TikTok LIVE visor is a separate application.
-  return <PipelinesPage />;
+  if (window.location.pathname === "/embudos") return <PipelinesPage />;
+  // Social Pulse has its own home; the LIVE visor is a separate application.
+  return <HomePage />;
 }

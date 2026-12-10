@@ -125,8 +125,8 @@ export function PipelinesPage() {
   const [templates, setTemplates] = useState<Template[]>([]);
   const [search, setSearch] = useState("");
   const [q, setQ] = useState("");
-  const [messengerOnly, setMessengerOnly] = useState(false);
-  const messengerFilter = useRef(false);
+  const [channel, setChannel] = useState("all");
+  const channelFilter = useRef("all");
   const [mine, setMine] = useState(false);
   const [error, setError] = useState("");
   const [picker, setPicker] = useState(false);
@@ -178,8 +178,8 @@ export function PipelinesPage() {
     const id = currentRef.current;
     if (!id) return;
     try {
-      const fresh = await funnelApi.board(id, q, mine, messengerOnly);
-      if (messengerFilter.current !== messengerOnly) return;
+      const fresh = await funnelApi.board(id, q, mine, channel);
+      if (channelFilter.current !== channel) return;
       if (currentRef.current === id) setBoard((old) => merge(old, fresh, expanded.current));
     } catch (e) {
       const code = (e as { response?: { status?: number } }).response?.status;
@@ -191,7 +191,7 @@ export function PipelinesPage() {
       }
       throw e;
     }
-  }, [q, mine, messengerOnly, loadFunnels]);
+  }, [q, mine, channel, loadFunnels]);
 
   useEffect(() => {
     if (!mayRead || !current) return;
@@ -262,8 +262,8 @@ export function PipelinesPage() {
     if (!current) return;
     setLoadingMore(column.id);
     try {
-      const page = await funnelApi.moreCards(current, column.id, column.cards.length, q, mine, messengerOnly);
-      if (messengerFilter.current !== messengerOnly || currentRef.current !== current) return;
+      const page = await funnelApi.moreCards(current, column.id, column.cards.length, q, mine, channel);
+      if (channelFilter.current !== channel || currentRef.current !== current) return;
       expanded.current.add(column.id);
       setBoard((b) =>
         b
@@ -393,16 +393,20 @@ export function PipelinesPage() {
           </span>
         )}
         <div className="ml-auto flex flex-wrap items-center gap-2">
-          <button type="button" aria-pressed={messengerOnly}
-            onClick={() => {
-              messengerFilter.current = !messengerOnly;
+          <select aria-label="Filtrar por canal" value={channel}
+            onChange={(event) => {
+              channelFilter.current = event.target.value;
               expanded.current.clear();
               setBoard(null);
-              setMessengerOnly(!messengerOnly);
+              setChannel(event.target.value);
             }}
-            className={`rounded-xl border px-3 py-2 text-xs font-bold ${messengerOnly ? "border-primary bg-primary text-white" : "border-line bg-white"}`}>
-            Solo Messenger
-          </button>
+            className="rounded-xl border border-line bg-white px-3 py-2 text-xs font-bold">
+            <option value="all">Todos los canales</option>
+            <option value="whatsapp">WhatsApp</option>
+            <option value="messenger">Messenger</option>
+            <option value="instagram">Instagram</option>
+            <option value="tiktok">TikTok</option>
+          </select>
           <label className="relative">
             <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
             <input
@@ -510,7 +514,7 @@ export function PipelinesPage() {
                 ))}
                 {!column.cards.length && (
                   <p className="rounded-xl border border-dashed border-slate-300 p-4 text-center text-xs text-muted">
-                    {q || mine || messengerOnly ? "Nada coincide con el filtro." : "Sin chats. Arrastra uno aquí."}
+                    {q || mine || channel !== "all" ? "Nada coincide con el filtro." : "Sin chats. Arrastra uno aquí."}
                   </p>
                 )}
                 {column.has_more && (
