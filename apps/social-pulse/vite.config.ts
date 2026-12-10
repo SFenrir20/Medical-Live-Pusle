@@ -95,7 +95,9 @@ function figmaSiteConfiguration(config: FigmaSiteConfiguration): Plugin {
   const headEnd = config.customScripts?.headEnd ?? ''
   const bodyStart = config.customScripts?.bodyStart ?? ''
   const bodyEnd = config.customScripts?.bodyEnd ?? ''
-  const robotsTxt = config.robots?.index === false ? 'User-agent: *\nDisallow: /\n' : ''
+  // La política de privacidad queda abierta: Meta rechaza la URL si robots.txt le impide leerla.
+  const robotsTxt =
+    config.robots?.index === false ? 'User-agent: *\nAllow: /privacidad.html\nDisallow: /\n' : ''
 
   return {
     name: 'figma-site-configuration',
