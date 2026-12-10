@@ -23,9 +23,9 @@ from sqlalchemy import (
 from ...shared.db import Base
 
 PK_BIG = BigInteger().with_variant(Integer, 'sqlite')
-CHANNEL_KINDS = ('simulator', 'whatsapp_mirror', 'whatsapp_cloud', 'messenger', 'instagram')
+CHANNEL_KINDS = ('simulator', 'whatsapp_mirror', 'whatsapp_cloud', 'messenger', 'instagram', 'tiktok')
 # Channels shown in the inbox. WhatsApp ones identify the person by phone, the others by `contact_ref`.
-DM_CHANNELS = ('messenger', 'instagram')
+DM_CHANNELS = ('messenger', 'instagram', 'tiktok')
 
 
 class ChatChannel(Base):
@@ -39,7 +39,7 @@ class ChatChannel(Base):
     created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
 
     __table_args__ = (
-        CheckConstraint("kind IN ('simulator','whatsapp_mirror','whatsapp_cloud','messenger','instagram')",
+        CheckConstraint("kind IN ('simulator','whatsapp_mirror','whatsapp_cloud','messenger','instagram','tiktok')",
                         name='ck_chat_channels_kind'),
         CheckConstraint("status IN ('active','disabled')", name='ck_chat_channels_status'),
     )

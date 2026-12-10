@@ -5,6 +5,7 @@ from ..modules.analytics.api import router as analytics_router
 from ..modules.analytics.ocr import router as ocr_router
 from ..modules.automation.api import router as automation_router
 from ..modules.chat.api import router as chat_router
+from ..modules.chat.tiktok_messaging import router as tiktok_messaging_router
 from ..modules.crm.api import router as crm_router
 from ..modules.crm.automation_api import router as auto_rules_router
 from ..modules.crm.pipelines import router as pipelines_router
@@ -42,6 +43,7 @@ app.include_router(sites_router)
 app.include_router(auto_rules_router)
 app.include_router(automation_router)
 app.include_router(tiktok_oauth_router)
+app.include_router(tiktok_messaging_router)
 app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins,
                    allow_methods=["GET", "POST", "PUT", "PATCH"],
                    allow_headers=["Authorization", "Content-Type"])

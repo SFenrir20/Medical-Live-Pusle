@@ -18,19 +18,19 @@ const ROLE_LABEL: Record<string, string> = {
  *  their presence here too, so being in a chat counts as being connected. */
 export function AppNav() {
   const { user, logout } = useAuth();
-  const permissions = user?.permissions ?? [];
   const onShift = user?.role === "agente_ventas" || user?.role === "asesor";
   const { presence, failed, setStatus } = usePresence(onShift);
   const path = window.location.pathname;
-  const active = path === "/embudos"
-    ? "Embudos"
-    : path === "/contactos"
-      ? "Contactos"
-      : ["/tools", "/crm"].includes(path)
-        ? "TOOLS"
-        : path === "/ajustes"
-          ? "Ajustes"
-          : "Embudos";
+  const active =
+    path === "/embudos"
+      ? "Embudos"
+      : path === "/contactos"
+        ? "Contactos"
+        : ["/tools", "/crm"].includes(path)
+          ? "Tools"
+          : path === "/ajustes"
+            ? "Ajustes"
+            : "Inicio";
   return (
     <header className="z-30 border-b border-line bg-white">
       <div className="mx-auto flex min-h-16 flex-wrap py-2 max-w-[1800px] items-center justify-between gap-3 px-4 sm:px-6">

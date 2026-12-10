@@ -14,7 +14,7 @@ from . import meta_graph
 from .models import ChatChannel, ChatConversation, ChatMessage
 from .service import aware, utcnow
 
-PLATFORMS = {'messenger': 'Messenger', 'instagram': 'Instagram'}
+PLATFORMS = {'messenger': 'Messenger', 'instagram': 'Instagram', 'tiktok': 'TikTok'}
 REF = re.compile(r'^[A-Za-z0-9_.:-]{3,64}$')
 
 

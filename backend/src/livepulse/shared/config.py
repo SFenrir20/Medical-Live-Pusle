@@ -37,6 +37,8 @@ class Settings(BaseSettings):
     # TikTok Marketing API OAuth. Server-only; unrelated to the LIVE capture provider.
     tiktok_app_id: str = ""
     tiktok_app_secret: str = ""
+    tiktok_messaging_app_secret: str = ""
+    tiktok_messaging_business_id: str = ""
     tiktok_redirect_uri: str = ""
     tiktok_token_encryption_key: str = ""
     # Encrypts the keys saved from the admin screens (AI provider). Falls back to the TikTok key.

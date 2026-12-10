@@ -186,7 +186,8 @@ async def overview(who=Depends(reader), session=Depends(get_session)):
     if await session.get(ChatChannel, whatsapp.CHANNEL) is not None:
         await whatsapp.ensure_channel(session)       # its kind follows who sends (mirror / official API)
     await session.commit()
-    channels = (await session.scalars(select(ChatChannel).order_by(ChatChannel.id))).all()
+    channels = (await session.scalars(select(ChatChannel).where(
+        ChatChannel.kind.in_(tuple(CAPABILITIES))).order_by(ChatChannel.id))).all()
     agent = await ai.get_agent(session)
     flows = (await session.execute(select(Flow.enabled, func.count()).group_by(Flow.enabled))).all()
     active = await session.scalar(select(func.count()).select_from(Broadcast).where(
