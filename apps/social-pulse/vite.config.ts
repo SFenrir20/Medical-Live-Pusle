@@ -95,9 +95,11 @@ function figmaSiteConfiguration(config: FigmaSiteConfiguration): Plugin {
   const headEnd = config.customScripts?.headEnd ?? ''
   const bodyStart = config.customScripts?.bodyStart ?? ''
   const bodyEnd = config.customScripts?.bodyEnd ?? ''
-  // La política de privacidad queda abierta: Meta rechaza la URL si robots.txt le impide leerla.
+  // El robot de Meta necesita permiso con su nombre: si no, recibe 403 y rechaza la URL de privacidad.
   const robotsTxt =
-    config.robots?.index === false ? 'User-agent: *\nAllow: /privacidad.html\nDisallow: /\n' : ''
+    config.robots?.index === false
+      ? 'User-agent: facebookexternalhit\nAllow: /\n\nUser-agent: *\nAllow: /privacidad.html\nDisallow: /\n'
+      : ''
 
   return {
     name: 'figma-site-configuration',
