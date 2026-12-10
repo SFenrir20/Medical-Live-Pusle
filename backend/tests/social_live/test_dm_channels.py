@@ -152,3 +152,20 @@ async def test_the_whatsapp_media_recovery_ignores_them(env, meta, monkeypatch):
 
     monkeypatch.setattr(gateway, 'call', boom)
     assert await service.adopt_old_media(factory) == 0
+
+
+async def test_messenger_inbound_visible_in_cloud_board_before_reply(env, meta, monkeypatch):
+    client, _ = env
+    monkeypatch.setattr(settings, 'wa_send_via', 'cloud')
+    await send(client, 'page', inbound('Hola'))
+    pipes = (await client.get(f'{CRM}/pipelines', headers=auth('sup'))).json()['items']
+    path = f'{CRM}/pipelines/{pipes[0]["id"]}'
+    for params in ({}, {'messenger_only': True}):
+        board = (await client.get(f'{path}/board', headers=auth('sup'), params=params)).json()
+        assert board['total'] == 1
+        stage = board['stages'][0]
+        card, = stage['cards']
+        assert card['channel'] == 'messenger' and card['last']['body'] == 'Hola'
+        page = (await client.get(f'{path}/stages/{stage["id"]}/cards',
+                                 headers=auth('sup'), params=params)).json()
+        assert [c['id'] for c in page['cards']] == [card['id']]

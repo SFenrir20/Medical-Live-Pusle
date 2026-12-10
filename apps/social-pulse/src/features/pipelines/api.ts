@@ -45,13 +45,14 @@ export const funnelApi = {
   ) => (await apiClient.patch<FunnelDetail>(`/crm/pipelines/${id}`, body)).data,
   saveStages: async (id: number, stages: StageDraft[]) =>
     (await apiClient.put<FunnelDetail>(`/crm/pipelines/${id}/stages`, { stages })).data,
-  board: (id: number, q: string, mine: boolean) =>
-    get<Board>(`/crm/pipelines/${id}/board`, { q, mine }),
-  moreCards: (id: number, stage: number, offset: number, q: string, mine: boolean) =>
+  board: (id: number, q: string, mine: boolean, messengerOnly = false) =>
+    get<Board>(`/crm/pipelines/${id}/board`, { q, mine, messenger_only: messengerOnly }),
+  moreCards: (id: number, stage: number, offset: number, q: string, mine: boolean, messengerOnly = false) =>
     get<{ cards: Card[]; has_more: boolean }>(`/crm/pipelines/${id}/stages/${stage}/cards`, {
       offset,
       q,
       mine,
+      messenger_only: messengerOnly,
     }),
   putCard: async (
     id: number,

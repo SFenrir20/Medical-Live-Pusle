@@ -98,9 +98,11 @@ def stage_value(pipeline: Pipeline, stage: PipelineStage):
     return stage.legacy_stage if is_default(pipeline) else stage.id
 
 
-def cards_select(who, pipeline: Pipeline, q: str, mine: bool):
+def cards_select(who, pipeline: Pipeline, q: str, mine: bool, messenger_only: bool = False):
     """(conversation, contact, value, entered_at) of the cards this person may see."""
-    base = in_scope(visible_conversations(who), 'mine' if mine else 'all', who['user_id'])
+    base = in_scope(visible_conversations(who, include_messenger=True), 'mine' if mine else 'all', who['user_id'])
+    if messenger_only:
+        base = base.where(ChatConversation.channel_id == 'messenger')
     base = matching(base, q)
     base = base.add_columns(PipelineCard.value_cents, PipelineCard.entered_at)
     on = and_(PipelineCard.pipeline_id == pipeline.id, PipelineCard.conversation_id == ChatConversation.id)
@@ -300,11 +302,11 @@ async def save_stages(pipeline_id: int, body: StagesIn, who=Depends(manager),
 
 @router.get('/{pipeline_id}/board')
 async def board(pipeline_id: int, q: str = Query('', max_length=100), mine: bool = False,
-                who=Depends(reader), session=Depends(get_session)):
+                messenger_only: bool = False, who=Depends(reader), session=Depends(get_session)):
     pipeline = await load(session, pipeline_id, who)
     stages = await funnels.stages_of(session, pipeline.id)
     key = stage_key(pipeline)
-    base = cards_select(who, pipeline, q, mine)
+    base = cards_select(who, pipeline, q, mine, messenger_only)
     totals = {k: (n, int(v or 0)) for k, n, v in (await session.execute(
         base.with_only_columns(key, func.count(), func.coalesce(func.sum(PipelineCard.value_cents), 0),
                                maintain_column_froms=True).group_by(key))).all()}
@@ -325,12 +327,12 @@ async def board(pipeline_id: int, q: str = Query('', max_length=100), mine: bool
 @router.get('/{pipeline_id}/stages/{stage_id}/cards')
 async def more_cards(pipeline_id: int, stage_id: int, offset: int = Query(0, ge=0),
                      q: str = Query('', max_length=100), mine: bool = False,
-                     who=Depends(reader), session=Depends(get_session)):
+                     messenger_only: bool = False, who=Depends(reader), session=Depends(get_session)):
     pipeline = await load(session, pipeline_id, who)
     stage = await session.get(PipelineStage, stage_id)
     if stage is None or stage.pipeline_id != pipeline.id:
         raise HTTPException(404, 'Etapa no encontrada.')
-    rows = (await session.execute(ordered(cards_select(who, pipeline, q, mine).where(
+    rows = (await session.execute(ordered(cards_select(who, pipeline, q, mine, messenger_only).where(
         stage_key(pipeline) == stage_value(pipeline, stage))).offset(offset).limit(PAGE + 1))).all()
     return {'cards': await card_items(session, rows[:PAGE], who), 'has_more': len(rows) > PAGE}
 
@@ -412,7 +414,7 @@ async def metrics(pipeline_id: int, who=Depends(reader), session=Depends(get_ses
     pipeline = await load(session, pipeline_id, who)
     key = stage_key(pipeline)
     base = cards_select(who, pipeline, '', False)
-    visible = in_scope(visible_conversations(who), 'all', who['user_id']).with_only_columns(
+    visible = in_scope(visible_conversations(who, include_messenger=True), 'all', who['user_id']).with_only_columns(
         ChatConversation.id, maintain_column_froms=True)
     out = []
     for stage in await funnels.stages_of(session, pipeline.id):
