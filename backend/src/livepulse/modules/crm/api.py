@@ -66,8 +66,11 @@ def owner_expr():
                 else_=ChatConversation.advisor_id)
 
 
-def visible_conversations(who, *, include_social=False):
-    """Conversations of the WhatsApp channel this person may see, with their contact (if any)."""
+def visible_conversations(who, *, include_incoming=False):
+    """Conversations of the WhatsApp channel this person may see, with their contact (if any).
+
+    With the Cloud API only the chats this person has written to are listed; `include_incoming`
+    (the funnels) adds whoever wrote to the business number and every social DM."""
     query = select(ChatConversation, PhoneRegistry).outerjoin(
         PhoneRegistry, PhoneRegistry.phone == ChatConversation.phone).where(
         visible_sender(), ChatConversation.channel_id.in_(wa_api.INBOX_CHANNELS))
@@ -83,9 +86,13 @@ def visible_conversations(who, *, include_social=False):
                 and_(ChatMessage.broadcast_id.is_not(None), ChatMessage.author_id == me),
                 and_(ChatMessage.author_id == 'broadcast:' + cast(ChatMessage.broadcast_id, String),
                      cast(ChatMessage.broadcast_id, String).in_(launched)))))
-        channels = and_(ChatConversation.channel_id == wa.CHANNEL, sent)
-        if include_social:
-            channels = or_(channels, ChatConversation.channel_id.in_(wa_api.DM_CHANNELS))
+        if include_incoming:
+            received = exists(select(ChatMessage.id).where(
+                ChatMessage.conversation_id == ChatConversation.id, ChatMessage.direction == 'in'))
+            channels = or_(and_(ChatConversation.channel_id == wa.CHANNEL, or_(sent, received)),
+                           ChatConversation.channel_id.in_(wa_api.DM_CHANNELS))
+        else:
+            channels = and_(ChatConversation.channel_id == wa.CHANNEL, sent)
         query = query.where(channels)
     if 'wa:read_all' not in perms(who):
         query = query.where(sites.visible_to(who['user_id'], owner_expr()))
