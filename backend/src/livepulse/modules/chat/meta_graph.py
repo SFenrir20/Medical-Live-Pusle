@@ -132,10 +132,45 @@ async def log_token_owner(acc: Account) -> None:
         async with httpx.AsyncClient(timeout=PROFILE_TIMEOUT) as client:
             response = await client.get(url(acc, 'me'), params={'fields': 'id'},
                                         headers={'Authorization': f'Bearer {acc.token}'})
-        owner = response.json().get('id') if response.status_code < 400 else None
-    except (httpx.HTTPError, ValueError, AttributeError):
-        owner = None
-    log.warning('The token belongs to id=%s and the configured account is %s', owner, acc.sender)
+        body = response.json()
+        owner = body.get('id') if response.status_code < 400 else None
+        error = body.get('error') or {} if response.status_code >= 400 else {}
+        why = f'status={response.status_code} code={error.get("code")} subcode={error.get("error_subcode")}'
+    except (httpx.HTTPError, ValueError, AttributeError) as exc:
+        owner, why = None, f'no answer ({type(exc).__name__})'
+    log.warning('The token belongs to id=%s and the configured account is %s (%s)', owner, acc.sender, why)
+
+
+async def messenger_participant_profile(acc: Account, ref: str, known: Profile) -> Profile:
+    """Fill missing fields using the page conversation and the participant's picture edge."""
+    async with httpx.AsyncClient(timeout=PROFILE_TIMEOUT,
+                                 headers={'Authorization': f'Bearer {acc.token}'}) as client:
+        async def read(path, params):
+            try:
+                response = await client.get(url(acc, path), params=params)
+                if response.is_success:
+                    body = response.json()
+                    if isinstance(body, dict):
+                        return body
+            except (httpx.HTTPError, ValueError):
+                pass
+            return {}
+
+        name, picture = known.name, known.picture
+        if not name:
+            body = await read(f'{acc.sender}/conversations', {
+                'platform': 'messenger', 'user_id': ref, 'fields': 'participants', 'limit': 1,
+            })
+            for thread in body.get('data') or []:
+                for person in (thread.get('participants') or {}).get('data') or []:
+                    if person.get('id') == ref and isinstance(person.get('name'), str):
+                        name = person['name'].strip()[:128] or None
+        if not picture:
+            body = await read(f'{ref}/picture', {'redirect': 'false', 'type': 'large'})
+            image = body.get('data') or {}
+            if not image.get('is_silhouette'):
+                picture = safe_picture(image.get('url'))
+        return Profile(name, picture)
 
 
 async def profile(kind: str, ref: str) -> Profile:
@@ -158,6 +193,8 @@ async def profile(kind: str, ref: str) -> Profile:
                         response.status_code, error.get('code'), error.get('error_subcode'))
             if error.get('code') == 100:
                 await log_token_owner(acc)
+                if kind == 'messenger':
+                    return await messenger_participant_profile(acc, ref, Profile())
             return Profile()
         data = response.json()
     except (httpx.HTTPError, ValueError) as exc:
@@ -170,4 +207,7 @@ async def profile(kind: str, ref: str) -> Profile:
     else:
         name = ' '.join(p for p in (data.get('first_name'), data.get('last_name')) if p) or None
     name = name[:128] if isinstance(name, str) and name.strip() else None
-    return Profile(name, safe_picture(data.get('profile_pic')))
+    found = Profile(name, safe_picture(data.get('profile_pic')))
+    if kind == 'messenger' and not (found.name and found.picture):
+        return await messenger_participant_profile(acc, ref, found)
+    return found

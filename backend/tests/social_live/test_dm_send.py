@@ -289,4 +289,31 @@ async def test_a_refused_profile_is_logged_with_codes_only(monkeypatch, caplog):
     with caplog.at_level('WARNING', logger=meta_graph.log.name):
         assert await meta_graph.profile('messenger', PERSON) == meta_graph.Profile()
     assert 'status=400 code=100 subcode=33' in caplog.text and TOKEN not in caplog.text
-    assert f'belongs to id=999000111 and the configured account is {PAGE}' in caplog.text
+    assert f'belongs to id=999000111 and the configured account is {PAGE} (status=200' in caplog.text
+
+async def test_open_recovers_existing_profile_without_another_message(env, meta, graph):
+    client, _ = env
+    conversation = await hear(client)
+    graph.profile = 'Perfil Recuperado'
+    graph.picture = 'https://scontent.xx.fbcdn.net/avatar.jpg'
+    item = (await client.get(f'{CRM}/conversations/{conversation}', headers=auth('sup'))).json()
+    assert item['name'] == graph.profile and item['avatar'] == graph.picture
+
+
+async def test_messenger_fallback_uses_matching_participant(meta, monkeypatch):
+    picture = 'https://scontent.xx.fbcdn.net/avatar.jpg'
+
+    def handler(request):
+        assert request.headers['authorization'] == f'Bearer {TOKEN}'
+        if request.url.path.endswith('/conversations'):
+            assert request.url.params['user_id'] == PERSON
+            return httpx.Response(200, json={'data': [{'participants': {'data': [
+                {'id': PAGE, 'name': 'Page'}, {'id': PERSON, 'name': 'Person'}]}}]})
+        if request.url.path.endswith('/picture'):
+            return httpx.Response(200, json={'data': {'url': picture, 'is_silhouette': False}})
+        return httpx.Response(400, json={'error': {'code': 100, 'error_subcode': 33}})
+
+    real = httpx.AsyncClient
+    transport = httpx.MockTransport(handler)
+    monkeypatch.setattr(meta_graph.httpx, 'AsyncClient', lambda **kw: real(transport=transport, **kw))
+    assert await meta_graph.profile('messenger', PERSON) == meta_graph.Profile('Person', picture)
