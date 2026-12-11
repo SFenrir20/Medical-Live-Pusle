@@ -15,6 +15,8 @@ export type ConversationItem = {
   channel?: Channel;
   contact_ref?: string | null;
   name: string | null;
+  /** Photo of the person on Messenger / Instagram (Meta's link); null elsewhere. */
+  avatar?: string | null;
   registry_id: number | null;
   advisor_id: string | null;
   advisor_name: string | null;

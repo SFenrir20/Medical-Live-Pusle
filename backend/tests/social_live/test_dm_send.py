@@ -46,7 +46,7 @@ def meta(monkeypatch):
 def graph(monkeypatch):
     """A stand-in for Meta: records every send and answers as told."""
     class Fake:
-        sent, answer, profile, before_answer = [], None, None, None
+        sent, answer, profile, picture, before_answer = [], None, None, None, None
 
     fake = Fake()
     fake.sent = []
@@ -59,11 +59,11 @@ def graph(monkeypatch):
             raise fake.answer
         return f'm_out_{len(fake.sent)}'
 
-    async def profile_name(kind, ref):
-        return fake.profile
+    async def profile(kind, ref):
+        return meta_graph.Profile(fake.profile, meta_graph.safe_picture(fake.picture))
 
     monkeypatch.setattr(meta_graph, 'send_text', send_text)
-    monkeypatch.setattr(meta_graph, 'profile_name', profile_name)
+    monkeypatch.setattr(meta_graph, 'profile', profile)
     return fake
 
 
@@ -213,6 +213,31 @@ async def test_the_name_is_learned_on_the_first_message(env, meta, graph):
     await hear(client, text='segundo', mid='m_in_2')                       # an existing name is kept
     async with factory() as s:
         assert (await s.get(ChatConversation, conversation)).contact_name == 'Rosa Quispe'
+
+
+async def test_the_photo_is_kept_shown_and_only_from_meta_servers(env, meta, graph):
+    client, factory = env
+    graph.profile, graph.picture = 'Rosa Quispe', 'https://scontent.xx.fbcdn.net/v/t1/rosa.jpg?oh=1'
+    conversation = await hear(client)
+    item = (await client.get(f'{CRM}/conversations/{conversation}', headers=auth('sup'))).json()
+    assert item['avatar'] == 'https://scontent.xx.fbcdn.net/v/t1/rosa.jpg?oh=1'
+    for bad in ('http://scontent.xx.fbcdn.net/a.jpg', 'https://evil.example.com/a.jpg',
+                'https://fbcdn.net.evil.com/a.jpg', 'javascript:alert(1)', 123, None):
+        assert meta_graph.safe_picture(bad) is None
+
+
+async def test_a_nameless_chat_is_read_again_when_meta_starts_sharing_the_profile(env, meta, graph):
+    client, factory = env
+    conversation = await hear(client)                      # Meta shares nothing yet
+    async with factory() as s:
+        row = await s.get(ChatConversation, conversation)
+        assert (row.contact_name, row.avatar_url, row.avatar_at) == (None, None, None)
+    graph.profile, graph.picture = 'Rosa Quispe', 'https://scontent.xx.fbcdn.net/v/t1/rosa.jpg'
+    await hear(client, text='segundo', mid='m_in_2')
+    async with factory() as s:
+        row = await s.get(ChatConversation, conversation)
+        assert (row.contact_name, row.avatar_url) == ('Rosa Quispe', 'https://scontent.xx.fbcdn.net/v/t1/rosa.jpg')
+        assert row.avatar_at is not None
 
 
 async def test_the_graph_request_and_its_errors_never_expose_the_token(monkeypatch):

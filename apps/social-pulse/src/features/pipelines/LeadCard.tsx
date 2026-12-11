@@ -79,7 +79,7 @@ export const LeadCard = memo(function LeadCard({
           className="flex min-w-0 flex-1 items-start gap-2.5 text-left"
           aria-label={`Abrir la conversación con ${displayName(card)}`}
         >
-          <Avatar name={card.name} phone={card.phone} size="size-10" channel={card.channel} />
+          <Avatar name={card.name} phone={card.phone} size="size-10" channel={card.channel} src={card.avatar} />
           <span className="min-w-0 flex-1">
             <span className="flex items-baseline justify-between gap-2">
               <span

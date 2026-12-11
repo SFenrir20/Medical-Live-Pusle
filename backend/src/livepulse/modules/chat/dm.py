@@ -4,7 +4,7 @@ platform, not by a phone. They share the inbox, CRM and funnels with WhatsApp; w
 
 Reading and replying (text, inside Meta's 24-hour window) are here; attachments come later."""
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from fastapi import HTTPException
 from sqlalchemy import delete, select
@@ -139,10 +139,21 @@ async def send_dm(session, conversation, actor: str, request_id: str, text: str)
     return message
 
 
-async def learn_name(session, conversation) -> None:
-    """The first time someone writes, ask Meta for their name (best effort, a few seconds at most)."""
-    if conversation.contact_name or not conversation.contact_ref:
+PHOTO_REFRESH = timedelta(days=2)       # Meta's photo links expire, so they are read again now and then
+
+
+async def learn_profile(session, conversation) -> None:
+    """Ask Meta for the person's name and photo when either is missing, and refresh the photo every
+    couple of days (best effort, a few seconds at most). Nothing is asked once both are known."""
+    if conversation.channel_id not in meta_graph.LIMITS or not conversation.contact_ref:
         return
-    name = await meta_graph.profile_name(conversation.channel_id, conversation.contact_ref)
-    if name:
-        conversation.contact_name = name
+    read = conversation.avatar_at
+    if conversation.contact_name and read is not None and utcnow() - aware(read) < PHOTO_REFRESH:
+        return
+    found = await meta_graph.profile(conversation.channel_id, conversation.contact_ref)
+    if found.name and not conversation.contact_name:
+        conversation.contact_name = found.name
+    if found.name or found.picture:
+        conversation.avatar_at = utcnow()
+        if found.picture:
+            conversation.avatar_url = found.picture

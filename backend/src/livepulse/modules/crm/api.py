@@ -158,6 +158,7 @@ async def build_items(session, rows, who) -> list[dict]:
             'channel': 'whatsapp' if conversation.channel_id == wa.CHANNEL else conversation.channel_id,
             'contact_ref': conversation.contact_ref,
             'name': conversation.contact_name or (registry.first_username if registry else None),
+            'avatar': conversation.avatar_url,
             'registry_id': registry.id if registry else None,
             'advisor_id': owner, 'advisor_name': names.get(owner) if owner else None,
             'is_mine': owner == me, 'stage': stage_of(conversation, registry),
