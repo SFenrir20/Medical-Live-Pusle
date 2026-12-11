@@ -6,6 +6,7 @@ nothing is stored and nothing is pushed: the cursor is the id of the last messag
   * roles that review everything: only the leads, so a manager is not flooded with every message."""
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy import func, or_, select
+from sqlalchemy.orm import aliased
 
 from ...shared.db import get_session
 from ..chat.models import ChatConversation, ChatMessage
@@ -24,16 +25,18 @@ async def notifications(after: int | None = Query(None, ge=0), who=Depends(reade
     me = who['user_id']
     team = 'wa:read_all' in perms(who)
     owner = owner_expr()
+    # The visibility rules hold subqueries on ChatMessage: joining the plain table here would make
+    # them correlate to it and break (PostgreSQL only), so the new messages come from an alias.
+    new = aliased(ChatMessage)
     query = visible_conversations(who, include_incoming=True).join(
-        ChatMessage, ChatMessage.conversation_id == ChatConversation.id).where(
-        ChatMessage.direction == 'in')
+        new, new.conversation_id == ChatConversation.id).where(new.direction == 'in')
     if not team:
         query = query.where(or_(owner == me, owner.is_(None)))
     if after is not None:
-        query = query.where(ChatMessage.id > after)
+        query = query.where(new.id > after)
     rows = (await session.execute(query.with_only_columns(
-        ChatMessage, ChatConversation, owner, maintain_column_froms=True)
-        .order_by(ChatMessage.id.desc()).limit(FIRST_LOOK if after is None else BATCH))).all()
+        new, ChatConversation, owner, maintain_column_froms=True)
+        .order_by(new.id.desc()).limit(FIRST_LOOK if after is None else BATCH))).all()
 
     # A lead is a conversation whose very first message (of any direction) is this one.
     first = dict((await session.execute(select(ChatMessage.conversation_id, func.min(ChatMessage.id)).where(
