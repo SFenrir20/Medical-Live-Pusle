@@ -2,7 +2,7 @@ import { quoteLabels, readQuotes, type QuoteRow, type QuoteField } from "./quote
 import { CloudSender } from "@/features/integrations/CloudSender";
 import { useAuth } from "@/context/AuthContext";
 import { TemplateCreator } from "./TemplateCreator";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { chatApi, type WaTemplate } from "@/features/chats/api";
 import { api, Broadcast, Channel, problemText } from "./api";
 import { Banner, buttonClass, Field, ghostButtonClass, inputClass, Section, when } from "./ui";
@@ -21,7 +21,12 @@ const AUDIENCE_STATUSES = [
   ["qualified", "Calificados"],
 ];
 
-function Detail({ id, canManage, onBack }: { id: number; canManage: boolean; onBack: () => void }) {
+function Detail({ id, canManage, onBack, onDuplicate }: {
+  id: number;
+  canManage: boolean;
+  onBack: () => void;
+  onDuplicate: (b: Broadcast) => void;
+}) {
   const [b, setB] = useState<Broadcast | null>(null);
   const [notice, setNotice] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
   const [testPhone, setTestPhone] = useState("");
@@ -63,9 +68,16 @@ function Detail({ id, canManage, onBack }: { id: number; canManage: boolean; onB
       title={b.name}
       help={`Canal ${b.channel_id} · creada ${when(b.created_at)}`}
       action={
-        <button type="button" className={ghostButtonClass} onClick={onBack}>
-          ← Difusiones
-        </button>
+        <div className="flex gap-2">
+          {canManage && (
+            <button type="button" className={ghostButtonClass} onClick={() => onDuplicate(b)}>
+              Duplicar
+            </button>
+          )}
+          <button type="button" className={ghostButtonClass} onClick={onBack}>
+            ← Difusiones
+          </button>
+        </div>
       }
     >
       <div className="space-y-4">
@@ -253,10 +265,15 @@ export function BroadcastsTab({
   const [statuses, setStatuses] = useState<string[]>(["new"]);
   const [excludeDays, setExcludeDays] = useState(0);
   const [requireConsent, setRequireConsent] = useState(true);
+  const [skipSent, setSkipSent] = useState(true);
   const [preview, setPreview] = useState<{
     count: number;
     sample: { phone: string; name: string | null }[];
+    already_sent?: number;
+    opted_out?: number;
   } | null>(null);
+  // Variables to keep when a duplicate changes the template (the template's own defaults would replace them).
+  const carryVariables = useRef<string[] | null>(null);
   const [error, setError] = useState("");
   // Official API: what is sent is an approved template, with one text per {{n}}.
   const [templates, setTemplates] = useState<WaTemplate[]>([]);
@@ -286,7 +303,7 @@ export function BroadcastsTab({
   const directMode = direct && channels.find((c) => c.id === form.channel_id)?.kind === "whatsapp_cloud";
   const phones = needsQuotes ? quotes.map((r) => r.telefono) : numbers.split(/[\n,;]+/).map((p) => p.trim()).filter(Boolean);
   const directReady = !directMode || (phones.length > 0 && confirmed);
-  const audience = directMode ? { direct_phones: phones, consent_confirmed: confirmed } : {
+  const audience = directMode ? { direct_phones: phones, consent_confirmed: confirmed, skip_already_sent: skipSent } : {
     ...(needsQuotes ? { phones: quotes.map((row) => row.telefono) } : {}),
     statuses,
     exclude_contacted_days: excludeDays,
@@ -312,6 +329,11 @@ export function BroadcastsTab({
     if (official) void loadTemplates();
   }, [official, loadTemplates]);
   useEffect(() => {
+    if (carryVariables.current && template) {
+      setVariables(carryVariables.current);
+      carryVariables.current = null;
+      return;
+    }
     setVariables(
       Array.from({ length: template?.variables ?? 0 }, (_, i) =>
         template?.slot_fields?.[i] ? `{{${template.slot_fields[i]}}}` : i === 0 ? "{{nombre|paciente}}" : "",
@@ -335,7 +357,7 @@ export function BroadcastsTab({
   const runPreview = async () => {
     setError("");
     try {
-      setPreview(await api.previewAudience(audience));
+      setPreview(await api.previewAudience(audience, official && template && !needsQuotes ? template : null));
     } catch (e) {
       setError(problemText(e));
     }
@@ -371,11 +393,35 @@ export function BroadcastsTab({
     }
   };
 
+  // A new draft with the same channel, template and texts; only the people are chosen again.
+  const duplicate = (b: Broadcast) => {
+    const copy = templates.find((t) => t.name === b.template_name && t.language === b.template_language);
+    const cloud = channels.find((c) => c.id === b.channel_id)?.kind === "whatsapp_cloud";
+    setForm({ name: `${b.name} (copia)`, channel_id: b.channel_id, body: b.body });
+    if (copy && copy.id !== templateId) {
+      carryVariables.current = b.template_variables ?? [];
+      setTemplateId(copy.id);
+    } else if (copy) {
+      setVariables(b.template_variables ?? []);
+    }
+    setDirect(cloud);
+    setNumbers("");
+    setConfirmed(false);
+    setSkipSent(true);
+    setQuotes([]);
+    setPreview(null);
+    setError("");
+    setOpen(null);
+    setCreating(true);
+    void load();
+  };
+
   if (open !== null)
     return (
       <Detail
         id={open}
         canManage={canManage}
+        onDuplicate={duplicate}
         onBack={() => {
           setOpen(null);
           void load();
@@ -541,6 +587,12 @@ export function BroadcastsTab({
                       onChange={(e) => { setNumbers(e.target.value); setPreview(null); setConfirmed(false); }} />
                   </Field>}
                 <label><input type="checkbox" checked={confirmed} onChange={(e) => { setConfirmed(e.target.checked); setPreview(null); }} /> Confirmo que estas personas autorizaron recibir mensajes de Medical por WhatsApp.</label>
+                {!needsQuotes && (
+                  <label>
+                    <input type="checkbox" checked={skipSent} onChange={(e) => { setSkipSent(e.target.checked); setPreview(null); }} />{" "}
+                    Omitir a quienes ya recibieron esta misma plantilla en otra difusión.
+                  </label>
+                )}
               </div>
             )}
             <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -593,6 +645,8 @@ export function BroadcastsTab({
                   ? ` (por ejemplo ${preview.sample.map((s) => s.name || s.phone).join(", ")})`
                   : ""}
                 .
+                {!!preview.already_sent && ` ${preview.already_sent} ya recibieron esta plantilla y se omiten.`}
+                {!!preview.opted_out && ` ${preview.opted_out} pidieron no recibir mensajes y se omiten.`}
               </p>
             )}
           </div>

@@ -175,12 +175,36 @@ export type ContactRow = ConversationItem & {
 };
 export type TeamMember = { id: string; name: string; role: string };
 
+/** Summary of the home screen: personal for work roles, team-wide for supervisors and managers. */
+export type HomeSummary = {
+  view: "personal" | "team";
+  totals: {
+    conversations: number;
+    unread: number;
+    waiting: number;
+    unassigned: number;
+    appointments_today: number;
+    appointments_week: number;
+  };
+  temperature: { hot: number; warm: number; cold: number };
+  thresholds: { hot_days: number; cold_days: number };
+  channels: Record<string, number>;
+  follow_up: {
+    total: number;
+    items: (ConversationItem & { silent_days: number; never_answered: boolean })[];
+  };
+  people: { advisor_id: string; name: string; conversations: number; waiting: number; cold: number }[];
+  can_assign: boolean;
+  can_broadcast: boolean;
+};
+
 const get = async <T>(url: string, params?: object, signal?: AbortSignal) =>
   (await apiClient.get<T>(url, { params, signal })).data;
 const call = async <T>(method: "post" | "put" | "patch" | "delete", url: string, data?: object) =>
   (await apiClient.request<T>({ method, url, data })).data;
 
 export const chatApi = {
+  home: (signal?: AbortSignal) => get<HomeSummary>("/crm/home", undefined, signal),
   status: (signal?: AbortSignal) => get<WaStatus>("/whatsapp/status", undefined, signal),
   cloudSender: (signal?: AbortSignal) => get<{ phone: string }>("/whatsapp/cloud/sender", undefined, signal),
   connect: () => call<WaStatus>("post", "/whatsapp/connect"),

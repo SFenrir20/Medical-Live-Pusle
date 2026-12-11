@@ -189,12 +189,17 @@ export const api = {
 
   broadcasts: () => get<{ items: Broadcast[] }>("/automation/broadcasts").then((r) => r.items),
   broadcast: (id: number) => get<Broadcast>(`/automation/broadcasts/${id}`),
-  previewAudience: (audience: object) =>
-    send<{ count: number; sample: { phone: string; name: string | null }[]; capped: boolean }>(
-      "post",
-      "/automation/broadcasts/preview",
-      { audience },
-    ),
+  previewAudience: (audience: object, template?: { name: string; language: string } | null) =>
+    send<{
+      count: number;
+      sample: { phone: string; name: string | null }[];
+      capped: boolean;
+      already_sent?: number;
+      opted_out?: number;
+    }>("post", "/automation/broadcasts/preview", {
+      audience,
+      ...(template ? { template_name: template.name, template_language: template.language } : {}),
+    }),
   createBroadcast: (body: {
     name: string;
     channel_id: string;

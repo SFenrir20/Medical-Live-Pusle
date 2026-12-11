@@ -524,3 +524,36 @@ async def test_direct_numbers_preview_and_dispatch_without_crm_contacts(env, clo
     assert (await client.post(f'{path}/{bid}/start', headers=auth('sup'), json={'confirm_total': 1})).status_code == 200
     assert await sender.tick(factory) == 1
     assert [item[0] for item in meta.templates] == ['+51987654321']
+
+
+async def test_a_new_broadcast_leaves_out_who_already_got_that_template(env, cloud, meta):
+    client, factory = env
+    await sync(client)
+    async with factory() as s, s.begin():
+        await service.ensure_channel(s)
+        (await s.get(ChatChannel, service.CHANNEL)).policy = {'min_delay_s': 0}
+    path = f'{AUTO}/broadcasts'
+    template = {'template_name': 'promo_octubre', 'template_language': 'es'}
+    draft = {'name': 'Primera', 'channel_id': service.CHANNEL, **template, 'template_variables': ['Paciente'],
+             'audience': {'direct_phones': ['987654321'], 'consent_confirmed': True}}
+    first = (await client.post(path, headers=auth('sup'), json=draft)).json()
+    assert (await client.post(f"{path}/{first['id']}/start", headers=auth('sup'),
+                              json={'confirm_total': 1})).status_code == 200
+    assert await sender.tick(factory) == 1
+
+    again = {'direct_phones': ['987654321', '987654323'], 'consent_confirmed': True}
+    preview = (await client.post(path + '/preview', headers=auth('sup'),
+                                 json={'audience': again, **template})).json()
+    assert (preview['count'], preview['already_sent']) == (1, 1)
+    assert preview['sample'][0]['phone'] == '+51987654323'
+    second = await client.post(path, headers=auth('sup'), json={**draft, 'name': 'Segunda', 'audience': again})
+    assert second.status_code == 201 and second.json()['total'] == 1
+    # Turned off by the admin, the number is sent again.
+    forced = {**again, 'skip_already_sent': False}
+    preview = (await client.post(path + '/preview', headers=auth('sup'),
+                                 json={'audience': forced, **template})).json()
+    assert (preview['count'], preview['already_sent']) == (2, 0)
+    # Nobody new in the list: a clear refusal instead of an empty broadcast.
+    only_old = {'direct_phones': ['987654321'], 'consent_confirmed': True}
+    refused = await client.post(path, headers=auth('sup'), json={**draft, 'name': 'Tercera', 'audience': only_old})
+    assert refused.status_code == 422 and 'ya recibieron' in refused.text
