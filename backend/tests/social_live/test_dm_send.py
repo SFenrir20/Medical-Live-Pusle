@@ -276,6 +276,8 @@ async def test_the_graph_request_and_its_errors_never_expose_the_token(monkeypat
 
 async def test_a_refused_profile_is_logged_with_codes_only(monkeypatch, caplog):
     def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith('/me'):
+            return httpx.Response(200, json={'id': '999000111'})
         return httpx.Response(400, json={'error': {'message': f'Invalid OAuth {TOKEN}', 'code': 100,
                                                     'error_subcode': 33}})
 
@@ -287,3 +289,4 @@ async def test_a_refused_profile_is_logged_with_codes_only(monkeypatch, caplog):
     with caplog.at_level('WARNING', logger=meta_graph.log.name):
         assert await meta_graph.profile('messenger', PERSON) == meta_graph.Profile()
     assert 'status=400 code=100 subcode=33' in caplog.text and TOKEN not in caplog.text
+    assert f'belongs to id=999000111 and the configured account is {PAGE}' in caplog.text
