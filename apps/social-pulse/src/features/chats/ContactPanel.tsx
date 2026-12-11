@@ -1,3 +1,4 @@
+import { AppointmentLookup } from "./AppointmentLookup";
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { Bot, CalendarClock, Copy, MapPin, Phone, StickyNote, Tag, Trash2, X } from "lucide-react";
 import {
@@ -210,6 +211,9 @@ export function ContactPanel({
       </div>
 
       <div className="space-y-5 border-t border-line p-5">
+        <section>
+          <AppointmentLookup key={detail.id} id={detail.id} />
+        </section>
         <section>
           <p className={label}>Etapa CRM</p>
           <select

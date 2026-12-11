@@ -15,6 +15,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import String, and_, case, cast, exists, func, or_, select
+from starlette.concurrency import run_in_threadpool
 
 from ...shared.config import settings
 from ...shared.db import get_session
@@ -31,7 +32,7 @@ from ..social_live.models import CapturedPhone, PhoneRegistry
 from ..social_live.security import require_scope
 from ..whatsapp import api as wa_api
 from ..whatsapp import service as wa
-from . import funnels, sites
+from . import funnels, lolcli, sites
 from .models import ChatConsent, ChatNote, ChatScheduled, QuickReply, Site
 
 router = APIRouter(prefix='/api/crm', tags=['crm'])
@@ -262,6 +263,28 @@ async def detail(conversation_id: int, who=Depends(reader), session=Depends(get_
         await dm.learn_profile(session, conversation, on_open=True)
         await session.commit()
     return await detail_of(session, conversation, registry, who)
+
+
+class AppointmentLookup(BaseModel):
+    dni: str = Field(pattern=r'^[0-9]{8}$', min_length=8, max_length=8)
+
+
+@router.post('/conversations/{conversation_id}/citas')
+async def lookup_appointments(conversation_id: int, body: AppointmentLookup,
+                              who=Depends(reader), session=Depends(get_session)):
+    await wa_api.access(session, conversation_id, who)
+    try:
+        rows = await run_in_threadpool(lolcli.appointments, body.dni)
+    except lolcli.LookupUnavailable:
+        raise HTTPException(503, 'LOLCLI no está disponible para consultar citas.') from None
+    if who.get('role') == sites.ADVISOR_ROLE:
+        allowed = set(await sites.site_ids_of(session, who['user_id']))
+        matches = {}
+        for name in {row['site'] for row in rows}:
+            site = await sites.match_site(session, name) if name else None
+            matches[name] = bool(site and site.id in allowed)
+        rows = [row for row in rows if matches[row['site']]]
+    return {'appointments': rows}
 
 
 async def set_stage(session, conversation, registry, who, stage: str) -> None:

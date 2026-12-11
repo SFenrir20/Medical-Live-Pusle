@@ -572,6 +572,9 @@ async def ai_usage(who=Depends(reader), session=Depends(get_session)):
 
 class AudienceIn(BaseModel):
     audience: dict = Field(default_factory=dict)
+    # With pasted numbers: whoever already received this template is left out of the count.
+    template_name: str | None = Field(default=None, max_length=200)
+    template_language: str | None = Field(default=None, max_length=16)
 
 
 class QuoteRow(BaseModel):
@@ -613,7 +616,8 @@ async def list_broadcasts(who=Depends(reader), session=Depends(get_session)):
 @router.post('/broadcasts/preview')
 async def preview_broadcast(body: AudienceIn, who=Depends(manager), session=Depends(get_session)):
     try:
-        return await broadcasts.preview(session, body.audience)
+        again = (body.template_name, body.template_language) if body.template_name and body.template_language else None
+        return await broadcasts.preview(session, body.audience, template=again)
     except (ValueError, TypeError) as problem:
         raise HTTPException(422, str(problem)) from None
 

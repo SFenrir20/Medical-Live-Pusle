@@ -27,7 +27,8 @@ HARD_STOP = {'broadcasts_disabled', 'test_only', 'daily_cap', 'channel_disabled'
              'channel_unavailable', 'template_unavailable'}
 PER_PERSON = {'send_failed', 'send_unknown'}      # that person only: mark it and go on
 FILTERS = {'statuses', 'live_ids', 'sources', 'captured_from', 'captured_to',
-           'exclude_contacted_days', 'phones', 'require_consent', 'direct_phones', 'consent_confirmed'}
+           'exclude_contacted_days', 'phones', 'require_consent', 'direct_phones', 'consent_confirmed',
+           'skip_already_sent'}
 
 
 QUOTE_FIELDS = {'codigo_cotizacion', 'asesor', 'sede', 'monto_cotizacion'}
@@ -86,7 +87,20 @@ async def _audience_query(session, audience: dict, now: datetime):
     return query.order_by(PhoneRegistry.first_captured_at, PhoneRegistry.id)
 
 
-async def direct_recipients(session, audience):
+async def already_received(session, phones, template: tuple[str, str] | None) -> set[str]:
+    """Of these numbers, the ones that already got this very template in another broadcast."""
+    if not template or not phones:
+        return set()
+    name, language = template
+    return set(await session.scalars(
+        select(BroadcastRecipient.phone).join(Broadcast, Broadcast.id == BroadcastRecipient.broadcast_id).where(
+            Broadcast.template_name == name, Broadcast.template_language == language,
+            BroadcastRecipient.status == 'sent', BroadcastRecipient.phone.in_(list(phones)))))
+
+
+async def direct_recipients(session, audience, template: tuple[str, str] | None = None, stats: dict | None = None):
+    """The pasted numbers that may be written to. With `template`, whoever already received that template
+    is left out (unless the admin turned `skip_already_sent` off); `stats` says how many were left out."""
     from ..crm.models import ChatConsent
     from ..social_live.service import normalize_phone
 
@@ -107,14 +121,22 @@ async def direct_recipients(session, audience):
     blocked = set(await session.scalars(select(OptOut.phone).where(OptOut.phone.in_(phones))))
     blocked.update(await session.scalars(select(ChatConsent.phone).where(
         ChatConsent.phone.in_(phones), ChatConsent.status == 'revoked')))
-    return [(phone, None) for phone in phones if phone not in blocked]
+    seen = set()
+    if audience.get('skip_already_sent', True):
+        seen = await already_received(session, set(phones) - blocked, template)
+    if stats is not None:
+        stats.update(valid=len(phones), opted_out=len(blocked), already_sent=len(seen))
+    return [(phone, None) for phone in phones if phone not in blocked and phone not in seen]
 
 
-async def preview(session, audience: dict, now: datetime | None = None) -> dict:
+async def preview(session, audience: dict, now: datetime | None = None, *,
+                  template: tuple[str, str] | None = None) -> dict:
     audience = clean_audience(audience)
     if 'direct_phones' in audience:
-        rows = await direct_recipients(session, audience)
-        return {'count': len(rows), 'sample': [{'phone': p, 'name': n} for p, n in rows[:5]], 'capped': False}
+        stats: dict = {}
+        rows = await direct_recipients(session, audience, template, stats)
+        return {'count': len(rows), 'sample': [{'phone': p, 'name': n} for p, n in rows[:5]], 'capped': False,
+                'already_sent': stats.get('already_sent', 0), 'opted_out': stats.get('opted_out', 0)}
     query = await _audience_query(session, audience, now or utcnow())
     total = await session.scalar(select(func.count()).select_from(query.subquery())) or 0
     sample = (await session.execute(query.limit(5))).all()
@@ -184,10 +206,15 @@ async def create(session, actor: str, name: str, channel_id: str, body: str,
     if 'direct_phones' in audience:
         if channel.kind != 'whatsapp_cloud':
             raise ValueError('Selecciona WhatsApp Cloud para enviar a números nuevos.')
-        rows = await direct_recipients(session, audience)
+        stats: dict = {}
+        # With personalised quotes the same template is meant to be sent again, so nobody is left out.
+        again = None if quote_by_phone or chosen is None else (chosen.name, chosen.language)
+        rows = await direct_recipients(session, audience, again, stats)
         if quote_by_phone and any(p not in quote_by_phone for p, _ in rows):
             raise ValueError('Faltan cotizaciones para algunos números.')
         if not rows:
+            if stats.get('already_sent'):
+                raise ValueError('Todos esos números ya recibieron esta plantilla en otra difusión.')
             raise ValueError('La lista no tiene destinatarios disponibles para el envío.')
         audience = {'source': 'direct', 'consent_confirmed': True}
     else:

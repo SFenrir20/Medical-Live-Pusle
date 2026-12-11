@@ -8,6 +8,7 @@ from ..modules.chat.api import router as chat_router
 from ..modules.chat.tiktok_messaging import router as tiktok_messaging_router
 from ..modules.crm.api import router as crm_router
 from ..modules.crm.automation_api import router as auto_rules_router
+from ..modules.crm.home import router as home_router
 from ..modules.crm.pipelines import router as pipelines_router
 from ..modules.crm.sites import router as sites_router
 from ..modules.identity.api import router as identity_router
@@ -38,6 +39,7 @@ app.include_router(chat_router)
 app.include_router(whatsapp_router)
 app.include_router(whatsapp_cloud_router)
 app.include_router(crm_router)
+app.include_router(home_router)
 app.include_router(pipelines_router)
 app.include_router(sites_router)
 app.include_router(auto_rules_router)

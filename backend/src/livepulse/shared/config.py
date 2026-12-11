@@ -3,6 +3,11 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 class Settings(BaseSettings):
     database_url: str = "postgresql+asyncpg://livepulse:livepulse@localhost:5432/livepulse"
+    lolcli_host: str = ""
+    lolcli_database: str = ""
+    lolcli_user: str = ""
+    lolcli_password: str = ""
+    lolcli_dni_type: str = ""
     clerk_issuer: str = ""
     clerk_authorized_parties: list[str] = []
     # Roles are assigned in Clerk (user Public metadata: {"livepulse": {"role": "..."}}).
