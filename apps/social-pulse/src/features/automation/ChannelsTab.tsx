@@ -1,5 +1,7 @@
 import { useState } from "react";
-import { api, Channel, ChannelPolicy, problemText } from "./api";
+import { CHANNEL_BG, ChannelLogo } from "@/features/chats/ChannelLogo";
+import { ago } from "@/features/chats/format";
+import { api, Channel, ChannelPolicy, Connection, problemText } from "./api";
 import { Banner, buttonClass, Field, ghostButtonClass, inputClass, Section, Toggle } from "./ui";
 
 const KIND_LABEL: Record<Channel["kind"], string> = {
@@ -7,6 +9,58 @@ const KIND_LABEL: Record<Channel["kind"], string> = {
   whatsapp_mirror: "Espejo de WhatsApp (no oficial)",
   whatsapp_cloud: "WhatsApp API oficial",
 };
+
+/** Plain map of the road a message takes, one card per network, so nobody has to read the technical
+ *  settings to know what is connected. */
+function Roads({ connections }: { connections: Connection[] }) {
+  return (
+    <div className="mb-6 rounded-2xl border border-line bg-white p-5">
+      <h3 className="font-bold">Por dónde llegan tus clientes</h3>
+      <p className="mt-1 text-sm text-muted">
+        Cuando alguien te escribe por cualquiera de estas redes, el mensaje aparece en{" "}
+        <strong>Embudos</strong> y se responde desde ahí. Aquí ves cuáles están conectadas.
+      </p>
+      <ul className="mt-4 grid gap-3 md:grid-cols-2">
+        {connections.map((c) => (
+          <li key={c.kind} className="rounded-xl border border-line p-4">
+            <div className="flex items-center gap-3">
+              <span className={`grid size-9 place-items-center rounded-full ${CHANNEL_BG[c.kind]}`}>
+                <ChannelLogo channel={c.kind} className="size-5" />
+              </span>
+              <strong>{c.label}</strong>
+              <span
+                className={`ml-auto rounded-full px-2.5 py-1 text-[11px] font-bold ${c.connected ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700"}`}
+              >
+                {c.connected ? "Conectado" : "Sin conectar"}
+              </span>
+            </div>
+            <p className="mt-3 text-sm">
+              {c.connected ? (
+                <>
+                  Cliente escribe → llega a <strong>Embudos</strong> →{" "}
+                  {c.can_reply
+                    ? "tu equipo responde desde el mismo chat."
+                    : "solo puedes verlo: TikTok todavía no permite responder desde aquí."}
+                </>
+              ) : (
+                <span className="text-muted">
+                  Todavía no llegan mensajes de {c.label}. {c.missing}
+                </span>
+              )}
+            </p>
+            {c.connected && (
+              <p className="mt-2 text-xs text-muted">
+                {c.conversations
+                  ? `${c.conversations} conversaciones · último mensaje hace ${ago(c.last_message_at)}`
+                  : "Aún no ha escrito nadie por aquí."}
+              </p>
+            )}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
 
 function ChannelCard({
   channel,
@@ -237,10 +291,12 @@ function ChannelCard({
 
 export function ChannelsTab({
   channels,
+  connections = [],
   canManage,
   onChanged,
 }: {
   channels: Channel[];
+  connections?: Connection[];
   canManage: boolean;
   onChanged: () => void;
 }) {
@@ -267,7 +323,7 @@ export function ChannelsTab({
   return (
     <Section
       title="Canales y seguridad"
-      help="Cada canal define qué se puede automatizar y con qué límites. Los flujos, el agente de IA y las difusiones solo envían a través de un canal, así que al cambiar de espejo a la API oficial se ajusta el canal y nada más."
+      help="Arriba ves por dónde llegan tus clientes. Abajo están los límites de envío de cada número de WhatsApp (bots, difusiones y velocidad): son ajustes avanzados, normalmente no hace falta tocarlos."
       action={
         canManage && (
           <button type="button" className={ghostButtonClass} onClick={() => setCreating((v) => !v)}>
@@ -316,6 +372,8 @@ export function ChannelsTab({
           )}
         </div>
       )}
+      {connections.length > 0 && <Roads connections={connections} />}
+      <h3 className="mb-3 text-sm font-bold">Límites de envío de cada número de WhatsApp</h3>
       <div className="space-y-4">
         {channels.map((channel) => (
           <ChannelCard

@@ -14,10 +14,11 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import delete, func, select
 
 from ...shared import crypto
+from ...shared.config import settings
 from ...shared.db import get_session
-from ..chat import policy
+from ..chat import meta_graph, policy
 from ..chat.channels import CAPABILITIES
-from ..chat.models import CHANNEL_KINDS, ChatChannel
+from ..chat.models import CHANNEL_KINDS, ChatChannel, ChatConversation
 from ..chat.policy import PolicyViolation
 from ..identity.roles import permissions_of
 from ..social_live import queries
@@ -178,6 +179,32 @@ def channel_item(channel: ChatChannel) -> dict:
                              'templates': capabilities.templates}}
 
 
+async def connections(session) -> list[dict]:
+    """Where the clients come from, in plain terms: is each network connected and is it alive."""
+    from ..whatsapp import service as whatsapp
+    seen = {channel: (count, last) for channel, count, last in (await session.execute(
+        select(ChatConversation.channel_id, func.count(), func.max(ChatConversation.last_message_at))
+        .group_by(ChatConversation.channel_id))).all()}
+    meta = meta_graph.configured()
+    cloud = settings.wa_send_via == 'cloud' and bool(settings.wa_cloud_token)
+    tiktok = bool(settings.tiktok_messaging_app_secret and settings.tiktok_messaging_business_id)
+    rows = [
+        ('whatsapp', 'WhatsApp', whatsapp.CHANNEL, cloud, True,
+         'Falta la API oficial de WhatsApp (WA_SEND_VIA=cloud y WA_CLOUD_TOKEN en el servidor).'),
+        ('messenger', 'Messenger', 'messenger', meta['messenger'], True,
+         'Falta conectar la página de Facebook (META_MESSENGER_PAGE_ID y META_MESSENGER_TOKEN).'),
+        ('instagram', 'Instagram', 'instagram', meta['instagram'], True,
+         'Falta conectar la cuenta de Instagram (META_INSTAGRAM_TOKEN).'),
+        ('tiktok', 'TikTok', 'tiktok', tiktok, False,
+         'Falta la conexión de mensajes de TikTok (TIKTOK_MESSAGING_APP_SECRET y TIKTOK_MESSAGING_BUSINESS_ID).'),
+    ]
+    return [{'kind': kind, 'label': label, 'connected': connected, 'can_reply': can_reply,
+             'missing': None if connected else missing,
+             'conversations': seen.get(channel, (0, None))[0],
+             'last_message_at': queries.iso(seen[channel][1]) if channel in seen and seen[channel][1] else None}
+            for kind, label, channel, connected, can_reply, missing in rows]
+
+
 @router.get('/overview')
 async def overview(who=Depends(reader), session=Depends(get_session)):
     from ..chat.service import ensure_simulator
@@ -194,6 +221,7 @@ async def overview(who=Depends(reader), session=Depends(get_session)):
         Broadcast.status.in_(('scheduled', 'sending')))) or 0
     return {
         'channels': [channel_item(c) for c in channels],
+        'connections': await connections(session),
         'flows': {'enabled': dict(flows).get(True, 0), 'disabled': dict(flows).get(False, 0)},
         'ai': {'enabled': agent.enabled, 'provider': agent.provider, 'has_key': bool(
             agent.api_key_encrypted)},

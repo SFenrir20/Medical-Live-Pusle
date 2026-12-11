@@ -26,9 +26,21 @@ export type Channel = {
   bulk_safe: boolean;
 };
 
+/** One network clients write from, in plain terms (see "Por dónde llegan tus clientes"). */
+export type Connection = {
+  kind: "whatsapp" | "messenger" | "instagram" | "tiktok";
+  label: string;
+  connected: boolean;
+  can_reply: boolean;
+  missing: string | null;
+  conversations: number;
+  last_message_at: string | null;
+};
+
 export type CatalogEntry = { label: string; help: string };
 export type Overview = {
   channels: Channel[];
+  connections: Connection[];
   flows: { enabled: number; disabled: number };
   ai: { enabled: boolean; provider: string; has_key: boolean };
   broadcasts_active: number;

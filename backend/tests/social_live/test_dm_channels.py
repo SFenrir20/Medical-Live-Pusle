@@ -208,3 +208,28 @@ async def test_tiktok_private_messages_and_channel_filter(env, meta, monkeypatch
             assert card['channel'] == channel
             thread = (await client.get(f'{WA}/conversations/{card["id"]}', headers=auth('sup'))).json()
             assert thread['messages'][0]['body'] == card['last']['body']
+
+
+async def test_the_contacts_list_and_counters_include_messenger_with_the_official_api(env, meta, monkeypatch):
+    client, _ = env
+    monkeypatch.setattr(settings, 'wa_send_via', 'cloud')
+    assert (await send(client, 'page', inbound())).status_code == 200
+    contacts = (await client.get(f'{CRM}/contacts', headers=auth('sup'))).json()['items']
+    assert [(c['channel'], c['phone'], c['contact_ref']) for c in contacts] == [('messenger', None, PERSON)]
+    summary = (await client.get(f'{CRM}/summary', headers=auth('sup'))).json()
+    assert (summary['contacts'], summary['conversations']) == (1, 1)
+
+
+async def test_the_channel_map_says_what_is_connected_and_what_is_missing(env, meta, monkeypatch):
+    client, _ = env
+    monkeypatch.setattr(settings, 'meta_messenger_page_id', PAGE)
+    monkeypatch.setattr(settings, 'meta_messenger_token', 'tok')
+    monkeypatch.setattr(settings, 'meta_instagram_token', '')
+    assert (await send(client, 'page', inbound())).status_code == 200
+    data = (await client.get('/api/automation/overview', headers=auth('sup'))).json()
+    by_kind = {c['kind']: c for c in data['connections']}
+    assert [c['kind'] for c in data['connections']] == ['whatsapp', 'messenger', 'instagram', 'tiktok']
+    assert by_kind['messenger']['connected'] and by_kind['messenger']['conversations'] == 1
+    assert by_kind['messenger']['last_message_at'] and by_kind['messenger']['missing'] is None
+    assert not by_kind['instagram']['connected'] and 'INSTAGRAM' in by_kind['instagram']['missing']
+    assert by_kind['tiktok']['can_reply'] is False
