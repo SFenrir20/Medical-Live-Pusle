@@ -233,3 +233,13 @@ async def test_the_channel_map_says_what_is_connected_and_what_is_missing(env, m
     assert by_kind['messenger']['last_message_at'] and by_kind['messenger']['missing'] is None
     assert not by_kind['instagram']['connected'] and 'INSTAGRAM' in by_kind['instagram']['missing']
     assert by_kind['tiktok']['can_reply'] is False
+
+
+async def test_the_bell_works_with_the_official_api_whose_visibility_rules_query_messages(env, meta, monkeypatch):
+    client, _ = env
+    monkeypatch.setattr(settings, 'wa_send_via', 'cloud')
+    base = (await client.get(f'{CRM}/notifications', headers=auth('sup'))).json()
+    assert (await send(client, 'page', inbound())).status_code == 200
+    res = await client.get(f'{CRM}/notifications', headers=auth('sup'), params={'after': base['last_id']})
+    assert res.status_code == 200, res.text
+    assert [(i['kind'], i['channel']) for i in res.json()['items']] == [('lead', 'messenger')]
