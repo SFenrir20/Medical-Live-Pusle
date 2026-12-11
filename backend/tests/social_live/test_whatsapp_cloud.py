@@ -181,6 +181,24 @@ async def test_personal_chat_and_cloud_chat_with_same_recipient_are_separate(env
                                  json={'name': 'Contacto Medical'})
     assert changed.status_code == 200 and changed.json()['name'] == 'Contacto Medical'
 
+async def test_a_new_client_shows_up_in_the_funnel_before_anyone_answers(env, cloud):
+    from livepulse.modules.whatsapp import service
+
+    client, factory = env
+    async with factory() as session, session.begin():
+        personal = await service.conversation_for(session, '+51911111111', 'Personal', sender_key='')
+        session.add(ChatMessage(conversation_id=personal.id, direction='in', author_kind='contact',
+                                body='chat del celular', status='received', external_id='qr-in'))
+    await post(client, delivery(messages=[text()]))
+    headers = {'Authorization': 'Bearer sup'}
+    pipes = (await client.get('/api/crm/pipelines', headers=headers)).json()['items']
+    board = (await client.get(f'/api/crm/pipelines/{pipes[0]["id"]}/board', headers=headers,
+                              params={'channel': 'whatsapp'})).json()
+    assert board['total'] == 1                      # the personal chat of the old connection stays out
+    card, = board['stages'][0]['cards']
+    assert (card['name'], card['last']['body']) == ('Rosa Quispe', 'Hola, quisiera una cita')
+
+
 async def test_receipt_from_current_line_recovers_only_confirmed_legacy_message(env, cloud):
     from livepulse.modules.whatsapp import service
 

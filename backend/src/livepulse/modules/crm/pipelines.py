@@ -104,7 +104,7 @@ ChannelFilter = Literal['all', 'whatsapp', 'messenger', 'instagram', 'tiktok']
 
 def cards_select(who, pipeline: Pipeline, q: str, mine: bool, channel: ChannelFilter = 'all'):
     """(conversation, contact, value, entered_at) of the cards this person may see."""
-    base = in_scope(visible_conversations(who, include_social=True), 'mine' if mine else 'all', who['user_id'])
+    base = in_scope(visible_conversations(who, include_incoming=True), 'mine' if mine else 'all', who['user_id'])
     if channel != 'all':
         base = base.where(ChatConversation.channel_id == (WHATSAPP if channel == 'whatsapp' else channel))
     base = matching(base, q)
@@ -418,7 +418,7 @@ async def metrics(pipeline_id: int, who=Depends(reader), session=Depends(get_ses
     pipeline = await load(session, pipeline_id, who)
     key = stage_key(pipeline)
     base = cards_select(who, pipeline, '', False)
-    visible = in_scope(visible_conversations(who, include_social=True), 'all', who['user_id']).with_only_columns(
+    visible = in_scope(visible_conversations(who, include_incoming=True), 'all', who['user_id']).with_only_columns(
         ChatConversation.id, maintain_column_froms=True)
     out = []
     for stage in await funnels.stages_of(session, pipeline.id):
