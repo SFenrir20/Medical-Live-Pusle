@@ -1,3 +1,5 @@
+import logging
+
 from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -24,6 +26,16 @@ from ..modules.whatsapp.api import router as whatsapp_router
 from ..modules.whatsapp.cloud import router as whatsapp_cloud_router
 from ..shared.auth import get_current_user
 from ..shared.config import settings
+
+# Uvicorn only shows its own access lines: without this the app's own INFO messages (what each
+# WhatsApp delivery carried, who was notified) never reach the server log, only the warnings.
+_app_log = logging.getLogger("livepulse")
+if not _app_log.handlers:
+    _handler = logging.StreamHandler()
+    _handler.setFormatter(logging.Formatter("%(levelname)s:     %(name)s - %(message)s"))
+    _app_log.addHandler(_handler)
+    _app_log.setLevel(logging.INFO)
+    _app_log.propagate = False
 
 app = FastAPI(title="Medical Social Pulse API", version="0.3.0")
 app.include_router(analytics_router)

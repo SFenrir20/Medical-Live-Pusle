@@ -232,3 +232,14 @@ async def test_a_message_for_another_number_leaves_a_warning_and_a_normal_one_do
         caplog.clear()
         assert (await post(client, delivery(messages=[text('wamid.BBB')]))).json() == {'received': 1}
         assert [r.levelname for r in caplog.records if 'delivery' in r.getMessage()] == ['INFO']
+
+
+async def test_a_message_without_a_phone_is_not_stored_and_says_which_fields_came_instead(env, cloud, caplog):
+    client, _ = env
+    odd = {'id': 'wamid.CCC', 'timestamp': '1800000000', 'type': 'text', 'text': {'body': 'Hola'},
+           'from_user_id': 'PE.13491208655302741918'}
+    with caplog.at_level('WARNING', logger='livepulse'):
+        assert (await post(client, delivery(messages=[odd]))).json() == {'received': 0}
+    lines = [r.getMessage() for r in caplog.records]
+    assert any('without phone' in line and 'from_user_id' in line for line in lines)
+    assert not any('PE.13491208655302741918' in line or 'Hola' in line for line in lines)
