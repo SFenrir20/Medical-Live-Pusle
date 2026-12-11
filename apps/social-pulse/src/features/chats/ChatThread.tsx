@@ -123,6 +123,8 @@ const MessageRow = memo(function MessageRow({
   label,
   day,
   unreadDivider,
+  messengerName,
+  messengerPhoto,
 }: {
   m: Message;
   tail: boolean;
@@ -130,6 +132,8 @@ const MessageRow = memo(function MessageRow({
   label: boolean;
   day: string | null;
   unreadDivider: boolean;
+  messengerName?: string | null;
+  messengerPhoto?: string | null;
 }) {
   const out = m.direction === "out";
   const holder = !m.media ? placeholderOf(m.body) : null;
@@ -159,70 +163,75 @@ const MessageRow = memo(function MessageRow({
           Mensajes no leídos
         </span>
       )}
-      <article
-        className={`max-w-[85%] sm:max-w-[75%] ${tail ? "mt-2" : "mt-0.5"} ${out ? "self-end" : "self-start"} ${
-          bare
-            ? ""
-            : `rounded-lg px-2.5 pb-1.5 pt-1.5 shadow-[0_1px_0.5px_rgba(11,20,26,.13)] ${
-                out ? "bg-[#d9fdd3]" : "bg-white"
-              } ${tail ? (out ? "wa-tail-out rounded-tr-none" : "wa-tail-in rounded-tl-none") : ""}`
-        }`}
-      >
-        {out && label && !bare && (
-          <p className="mb-0.5 text-xs font-semibold" style={{ color: authorColor(m) }}>
-            {m.author_kind === "agent" ? m.author_name || m.author_id : m.is_broadcast ? "Difusión de Social Pulse" : "Desde el teléfono"}
-          </p>
+      <div className={messengerName !== undefined && !out ? "flex max-w-full items-end gap-2 self-start" : "contents"}>
+        {messengerName !== undefined && !out && (
+          <Avatar name={messengerName} phone={null} src={messengerPhoto} size="size-7" badge={false} channel="messenger" />
         )}
-        {m.quoted_body && (
-          <blockquote className="mb-1 line-clamp-2 rounded border-l-2 border-primary bg-black/5 px-2 py-1 text-xs">
-            {m.quoted_body}
-          </blockquote>
-        )}
-        {m.template_preview?.reconstructed && (
-          <p className="mb-1 text-xs text-muted">Vista de la plantilla guardada</p>
-        )}
-        {m.template_preview?.image_url && (
-          <img src={m.template_preview.image_url} alt="Imagen de la plantilla" loading="lazy"
-            className="mb-2 max-h-72 max-w-full rounded-md object-contain" />
-        )}
-        {m.media && (
-          <div className={bare ? "" : "mb-1"}>
-            <MessageMedia message={m} />
-          </div>
-        )}
-        {holder && (
-          <p className="flex items-center gap-2 py-1 text-[13px] italic text-[#667781]">
-            <FileQuestion size={16} className="shrink-0" />
-            {gone
-              ? `${holder.label} no disponible en el CRM. Ábrelo en el teléfono.`
-              : `Recuperando ${holder.label.toLowerCase()} de WhatsApp…`}
-          </p>
-        )}
-        {caption ? (
-          <p className="whitespace-pre-wrap break-words text-[14.2px] leading-[19px] text-[#111b21]">
-            {caption}
-            {time}
-          </p>
-        ) : (
-          <div className={bare ? "mt-0.5 flex justify-end" : "flow-root"}>{time}</div>
-        )}
-        {!!m.template_preview?.buttons.length && (
-          <ul aria-label="Opciones enviadas" className="clear-both mt-2 divide-y divide-line border-t border-line">
-            {m.template_preview.buttons.map((button, i) => (
-              <li key={i} className="py-1.5 text-center text-sm font-medium text-primary">{button}</li>
-            ))}
-          </ul>
-        )}
-        {m.status !== "sent" &&
-          m.status !== "delivered" &&
-          m.status !== "read" &&
-          m.status !== "received" && (
-            <p className="clear-both text-[11px] text-[#667781]">
-              {STATUS_LABEL[m.status] ?? m.status}
+        <article
+          className={`max-w-[85%] sm:max-w-[75%] ${tail ? "mt-2" : "mt-0.5"} ${out ? "self-end" : "self-start"} ${
+            bare
+              ? ""
+              : `rounded-lg px-2.5 pb-1.5 pt-1.5 shadow-[0_1px_0.5px_rgba(11,20,26,.13)] ${
+                  out ? "bg-[#d9fdd3]" : "bg-white"
+                } ${tail ? (out ? "wa-tail-out rounded-tr-none" : "wa-tail-in rounded-tl-none") : ""}`
+          }`}
+        >
+          {out && label && !bare && (
+            <p className="mb-0.5 text-xs font-semibold" style={{ color: authorColor(m) }}>
+              {m.author_kind === "agent" ? m.author_name || m.author_id : m.is_broadcast ? "Difusión de Social Pulse" : "Desde el teléfono"}
             </p>
           )}
-        {m.error && <p className="clear-both mt-1 text-xs text-amber-800">{m.error}</p>}
-      </article>
+          {m.quoted_body && (
+            <blockquote className="mb-1 line-clamp-2 rounded border-l-2 border-primary bg-black/5 px-2 py-1 text-xs">
+              {m.quoted_body}
+            </blockquote>
+          )}
+          {m.template_preview?.reconstructed && (
+            <p className="mb-1 text-xs text-muted">Vista de la plantilla guardada</p>
+          )}
+          {m.template_preview?.image_url && (
+            <img src={m.template_preview.image_url} alt="Imagen de la plantilla" loading="lazy"
+              className="mb-2 max-h-72 max-w-full rounded-md object-contain" />
+          )}
+          {m.media && (
+            <div className={bare ? "" : "mb-1"}>
+              <MessageMedia message={m} />
+            </div>
+          )}
+          {holder && (
+            <p className="flex items-center gap-2 py-1 text-[13px] italic text-[#667781]">
+              <FileQuestion size={16} className="shrink-0" />
+              {gone
+                ? `${holder.label} no disponible en el CRM. Ábrelo en el teléfono.`
+                : `Recuperando ${holder.label.toLowerCase()} de WhatsApp…`}
+            </p>
+          )}
+          {caption ? (
+            <p className="whitespace-pre-wrap break-words text-[14.2px] leading-[19px] text-[#111b21]">
+              {caption}
+              {time}
+            </p>
+          ) : (
+            <div className={bare ? "mt-0.5 flex justify-end" : "flow-root"}>{time}</div>
+          )}
+          {!!m.template_preview?.buttons.length && (
+            <ul aria-label="Opciones enviadas" className="clear-both mt-2 divide-y divide-line border-t border-line">
+              {m.template_preview.buttons.map((button, i) => (
+                <li key={i} className="py-1.5 text-center text-sm font-medium text-primary">{button}</li>
+              ))}
+            </ul>
+          )}
+          {m.status !== "sent" &&
+            m.status !== "delivered" &&
+            m.status !== "read" &&
+            m.status !== "received" && (
+              <p className="clear-both text-[11px] text-[#667781]">
+                {STATUS_LABEL[m.status] ?? m.status}
+              </p>
+            )}
+          {m.error && <p className="clear-both mt-1 text-xs text-amber-800">{m.error}</p>}
+        </article>
+      </div>
     </Fragment>
   );
 });
@@ -597,6 +606,8 @@ export function ChatThread({
                 prev.author_kind !== m.author_kind
               }
               unreadDivider={i === dividerAt}
+              messengerName={head.channel === "messenger" ? head.name ?? null : undefined}
+              messengerPhoto={head.avatar}
             />
           );
         })}

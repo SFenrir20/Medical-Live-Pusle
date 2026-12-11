@@ -19,6 +19,7 @@ from sqlalchemy import String, and_, case, cast, exists, func, or_, select
 from ...shared.config import settings
 from ...shared.db import get_session
 from ..automation.models import AutomationAudit, Broadcast, Flow
+from ..chat import dm
 from ..chat.models import ChatConversation, ChatMessage, OptOut
 from ..chat.sender import visible_sender
 from ..chat.service import aware, utcnow
@@ -257,6 +258,9 @@ async def detail_of(session, conversation, registry, who) -> dict:
 @router.get('/conversations/{conversation_id}')
 async def detail(conversation_id: int, who=Depends(reader), session=Depends(get_session)):
     conversation, registry = await wa_api.access(session, conversation_id, who)
+    if conversation.channel_id == 'messenger':
+        await dm.learn_profile(session, conversation, on_open=True)
+        await session.commit()
     return await detail_of(session, conversation, registry, who)
 
 

@@ -142,18 +142,22 @@ async def send_dm(session, conversation, actor: str, request_id: str, text: str)
 PHOTO_REFRESH = timedelta(days=2)       # Meta's photo links expire, so they are read again now and then
 
 
-async def learn_profile(session, conversation) -> None:
+async def learn_profile(session, conversation, *, on_open=False) -> None:
     """Ask Meta for the person's name and photo when either is missing, and refresh the photo every
     couple of days (best effort, a few seconds at most). Nothing is asked once both are known."""
     if conversation.channel_id not in meta_graph.LIMITS or not conversation.contact_ref:
         return
     read = conversation.avatar_at
-    if conversation.contact_name and read is not None and utcnow() - aware(read) < PHOTO_REFRESH:
-        return
+    if read is not None:
+        age = utcnow() - aware(read)
+        if conversation.contact_name and conversation.avatar_url and age < PHOTO_REFRESH:
+            return
+        if on_open and age < timedelta(minutes=15):
+            return
     found = await meta_graph.profile(conversation.channel_id, conversation.contact_ref)
     if found.name and not conversation.contact_name:
         conversation.contact_name = found.name
-    if found.name or found.picture:
+    if on_open or found.name or found.picture:
         conversation.avatar_at = utcnow()
         if found.picture:
             conversation.avatar_url = found.picture
