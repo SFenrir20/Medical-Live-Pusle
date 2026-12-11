@@ -53,6 +53,8 @@ class ChatConversation(Base):
     phone = Column(String(20))                               # E.164; empty for Messenger / Instagram
     contact_ref = Column(String(64))                         # the person's id on Messenger / Instagram
     contact_name = Column(String(128))
+    avatar_url = Column(String(1024))                        # Messenger / Instagram photo (Meta's CDN link, it expires)
+    avatar_at = Column(DateTime(timezone=True))              # when the profile was last read from Meta
     registry_id = Column(PK_BIG)                             # phone_registry.id when it is known
     advisor_id = Column(String(64))
     tags = Column(JSON, nullable=False, default=list)

@@ -92,7 +92,7 @@ export function ChatsHome({
                     onClick={() => onSelect(c.id)}
                     className="flex w-full items-center gap-3 border-b border-slate-100 px-4 py-3 text-left last:border-0 hover:bg-slate-50"
                   >
-                    <Avatar name={c.name} phone={c.phone} size="size-10" badge={false} />
+                    <Avatar name={c.name} phone={c.phone} size="size-10" channel={c.channel} src={c.avatar} />
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-sm font-semibold">{displayName(c)}</span>
                       <span className="block truncate text-xs text-muted">

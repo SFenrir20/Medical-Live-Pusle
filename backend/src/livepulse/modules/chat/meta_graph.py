@@ -6,6 +6,7 @@ rule is enforced here before calling Meta, so an agent gets a clear reason inste
 import logging
 from dataclasses import dataclass
 from datetime import timedelta
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -104,23 +105,46 @@ async def send_text(kind: str, recipient: str, text: str) -> str:
     return message_id
 
 
-async def profile_name(kind: str, ref: str) -> str | None:
-    """The person's name, if Meta shares it. Best effort: any failure is just "no name"."""
+PHOTO_HOSTS = ('.fbcdn.net', '.cdninstagram.com', '.fbsbx.com', '.facebook.com', '.instagram.com')
+
+
+@dataclass(frozen=True)
+class Profile:
+    name: str | None = None
+    picture: str | None = None
+
+
+def safe_picture(link) -> str | None:
+    """Only an https link to Meta's own image servers is ever kept (the browser will load it)."""
+    if not isinstance(link, str) or len(link) > 1024:
+        return None
+    parts = urlsplit(link)
+    host = (parts.hostname or '').lower()
+    if parts.scheme != 'https' or not host.endswith(PHOTO_HOSTS):
+        return None
+    return link
+
+
+async def profile(kind: str, ref: str) -> Profile:
+    """The person's name and photo, if Meta shares them. Best effort: any failure is just "nothing"."""
     acc = account(kind)
     if acc is None:
-        return None
-    fields = 'name,username' if kind == 'instagram' else 'first_name,last_name'
+        return Profile()
+    fields = 'name,username,profile_pic' if kind == 'instagram' else 'first_name,last_name,profile_pic'
     try:
         async with httpx.AsyncClient(timeout=PROFILE_TIMEOUT) as client:
             response = await client.get(url(acc, ref), params={'fields': fields},
                                         headers={'Authorization': f'Bearer {acc.token}'})
         if response.status_code >= 400:
-            return None
+            return Profile()
         data = response.json()
     except (httpx.HTTPError, ValueError):
-        return None
+        return Profile()
+    if not isinstance(data, dict):
+        return Profile()
     if kind == 'instagram':
         name = data.get('name') or (f"@{data['username']}" if data.get('username') else None)
     else:
         name = ' '.join(p for p in (data.get('first_name'), data.get('last_name')) if p) or None
-    return name[:128] if isinstance(name, str) and name.strip() else None
+    name = name[:128] if isinstance(name, str) and name.strip() else None
+    return Profile(name, safe_picture(data.get('profile_pic')))

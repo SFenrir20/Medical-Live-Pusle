@@ -421,7 +421,7 @@ export function ChatThread({
         >
           <ArrowLeft size={18} />
         </button>
-        <Avatar name={head.name} phone={head.phone} size="size-10" channel={head.channel} />
+        <Avatar name={head.name} phone={head.phone} size="size-10" channel={head.channel} src={head.avatar} />
         <div className="min-w-0 flex-1">
           <h2 className="truncate text-[15px] font-semibold text-[#111b21]">{displayName(head)}</h2>
           <p className="flex items-center gap-1.5 truncate text-xs text-[#667781]">

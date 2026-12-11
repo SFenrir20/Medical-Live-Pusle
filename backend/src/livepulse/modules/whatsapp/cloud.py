@@ -192,7 +192,7 @@ async def receive_dms(session, kind: str, payload: dict):
             async with session.begin_nested():
                 fresh = await dm.ingest_dm(session, kind, **event)
                 if fresh and not event['from_me']:
-                    await dm.learn_name(session, await dm.conversation_for(session, kind, event['ref']))
+                    await dm.learn_profile(session, await dm.conversation_for(session, kind, event['ref']))
                 done += fresh
         except (dm.DmError, ValueError, OverflowError, OSError) as exc:
             log.warning('Direct message skipped (platform=%s reason=%s)', kind, getattr(exc, 'code', type(exc).__name__))

@@ -174,7 +174,7 @@ export function ContactPanel({
     <aside className="flex min-h-0 flex-col overflow-y-auto border-l border-line bg-white">
       <div className="space-y-3 p-4 text-center">
         <div className="flex justify-center">
-          <Avatar name={detail.name} phone={detail.phone} size="size-14" badge={false} />
+          <Avatar name={detail.name} phone={detail.phone} size="size-14" badge={false} src={detail.avatar} />
         </div>
         <div>
           <h3 className="font-bold">{displayName(detail)}</h3>
