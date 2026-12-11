@@ -106,6 +106,7 @@ export function AutomationPanel() {
       {tab === "channels" && (
         <ChannelsTab
           channels={overview.channels}
+          connections={overview.connections}
           canManage={canManage}
           onChanged={() => void load()}
         />

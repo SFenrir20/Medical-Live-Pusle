@@ -91,6 +91,24 @@ def failures_of(payload: dict) -> list[tuple[str, int | None]]:
     return out
 
 
+def census(payload: dict) -> dict[str, int]:
+    """What a delivery carried, to tell "Meta sent nothing" from "we ignored it": messages and
+    statuses for our number, and how many changes belonged to another number (counts only)."""
+    wanted = settings.wa_cloud_phone_number_id
+    out = {'messages': 0, 'statuses': 0, 'other_number': 0}
+    for entry in payload.get('entry') or []:
+        for change in entry.get('changes') or []:
+            value = change.get('value') or {}
+            if change.get('field') != 'messages':
+                continue
+            if not wanted or (value.get('metadata') or {}).get('phone_number_id') != wanted:
+                out['other_number'] += len(value.get('messages') or []) + len(value.get('statuses') or [])
+                continue
+            out['messages'] += len(value.get('messages') or [])
+            out['statuses'] += len(value.get('statuses') or [])
+    return out
+
+
 def template_updates_of(payload: dict) -> list[tuple[str, str]]:
     """(template id, new status) when Meta approves, rejects or pauses a template."""
     out = []
@@ -255,4 +273,12 @@ async def receive(request: Request, session=Depends(get_session)):
             # A bad item must not make Meta resend the whole delivery for days: it is skipped.
             log.warning('WhatsApp Cloud event skipped (reason=%s)', exc.code)
     await session.commit()
+    seen = census(payload)
+    if seen['other_number'] or (seen['messages'] and not done):
+        # A message that does not show up in the CRM: either it was for another number or it was refused.
+        log.warning('WhatsApp Cloud delivery not stored (messages=%s other_number=%s stored=%s)',
+                    seen['messages'], seen['other_number'], done)
+    else:
+        log.info('WhatsApp Cloud delivery (messages=%s statuses=%s stored=%s)',
+                 seen['messages'], seen['statuses'], done)
     return {'received': done}

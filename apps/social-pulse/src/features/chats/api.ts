@@ -175,6 +175,19 @@ export type ContactRow = ConversationItem & {
 };
 export type TeamMember = { id: string; name: string; role: string };
 
+/** One thing the bell tells about: a person writing for the first time (lead) or a new message. */
+export type Notice = {
+  id: number;
+  kind: "lead" | "message";
+  conversation_id: number;
+  channel: Channel;
+  name: string | null;
+  phone: string | null;
+  avatar: string | null;
+  last: ConversationItem["last"];
+  at: string | null;
+};
+
 /** Summary of the home screen: personal for work roles, team-wide for supervisors and managers. */
 export type HomeSummary = {
   view: "personal" | "team";
@@ -204,6 +217,12 @@ const call = async <T>(method: "post" | "put" | "patch" | "delete", url: string,
   (await apiClient.request<T>({ method, url, data })).data;
 
 export const chatApi = {
+  notifications: (after: number | null, signal?: AbortSignal) =>
+    get<{ last_id: number; items: Notice[]; view: "personal" | "team" }>(
+      "/crm/notifications",
+      after === null ? undefined : { after },
+      signal,
+    ),
   home: (signal?: AbortSignal) => get<HomeSummary>("/crm/home", undefined, signal),
   status: (signal?: AbortSignal) => get<WaStatus>("/whatsapp/status", undefined, signal),
   cloudSender: (signal?: AbortSignal) => get<{ phone: string }>("/whatsapp/cloud/sender", undefined, signal),

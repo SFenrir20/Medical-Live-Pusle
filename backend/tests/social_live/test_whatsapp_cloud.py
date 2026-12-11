@@ -220,3 +220,15 @@ async def test_receipt_from_current_line_recovers_only_confirmed_legacy_message(
         assert medical.id != old_id and medical.contact_name is None and medical.unread == 0
         moved = await session.scalar(select(ChatMessage).where(ChatMessage.conversation_id == medical.id))
         assert moved.external_id == 'wamid.MEDICAL' and moved.status == 'delivered'
+
+
+async def test_a_message_for_another_number_leaves_a_warning_and_a_normal_one_does_not(env, cloud, caplog):
+    client, _ = env
+    with caplog.at_level('INFO', logger='livepulse'):
+        assert (await post(client, delivery(messages=[text()], number='555'))).json() == {'received': 0}
+        warned = [r for r in caplog.records if r.levelname == 'WARNING']
+        assert len(warned) == 1 and 'other_number=1' in warned[0].getMessage()
+        assert '555' not in warned[0].getMessage() and '51987654321' not in warned[0].getMessage()
+        caplog.clear()
+        assert (await post(client, delivery(messages=[text('wamid.BBB')]))).json() == {'received': 1}
+        assert [r.levelname for r in caplog.records if 'delivery' in r.getMessage()] == ['INFO']

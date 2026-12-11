@@ -18,7 +18,7 @@ import { api as automationApi, Overview } from "@/features/automation/api";
 import { BroadcastsTab } from "@/features/automation/BroadcastsTab";
 import { chatApi, ContactRow, problem, Stage, Summary } from "@/features/chats/api";
 import { Avatar } from "@/features/chats/ConversationList";
-import { initials, nice, shortTime, STAGES, stageOf } from "@/features/chats/format";
+import { CHANNEL_LABEL, displayName, initials, nice, shortTime, STAGES, stageOf } from "@/features/chats/format";
 import { AppNav } from "@/features/shell/AppNav";
 import { QuickRepliesManager } from "./QuickRepliesManager";
 
@@ -29,17 +29,20 @@ function Stat({
   value,
   label,
   tone,
+  hint,
 }: {
   icon: React.ReactNode;
   value: number | string;
   label: string;
   tone: string;
+  hint?: string;
 }) {
   return (
     <div className="rounded-2xl border border-line bg-white p-5">
       <span className={`grid size-10 place-items-center rounded-xl ${tone}`}>{icon}</span>
       <strong className="mt-4 block text-3xl">{value}</strong>
       <span className="text-sm text-muted">{label}</span>
+      {hint && <p className="mt-1 text-[11px] leading-4 text-muted">{hint}</p>}
     </div>
   );
 }
@@ -87,7 +90,7 @@ function Contacts({ mayAssign }: { mayAssign: boolean }) {
         <div>
           <h2 className="text-lg font-bold">Base de pacientes</h2>
           <p className="text-sm text-muted">
-            Actualiza la etapa, mira quién atiende y qué contactos autorizaron WhatsApp.
+            Actualiza la etapa, mira quién atiende y por qué canal escribió cada persona. En WhatsApp se ve además quién autorizó recibir mensajes.
           </p>
         </div>
         <div className="flex gap-2">
@@ -132,14 +135,17 @@ function Contacts({ mayAssign }: { mayAssign: boolean }) {
               <th className="px-2 py-3">Último mensaje</th>
               <th className="px-2 py-3">Etapa</th>
               <th className="px-2 py-3">Atiende</th>
-              <th className="px-2 py-3">WhatsApp</th>
+              <th className="px-2 py-3">Autorización</th>
               <th className="px-2 py-3" />
             </tr>
           </thead>
           <tbody>
             {rows.map((r) => {
               const editable = !!r.conversation_id && (r.is_mine || mayAssign);
-              const consent = r.opted_out
+              const social = !!r.channel && r.channel !== "whatsapp";
+              const consent = social
+                ? { text: `Responde por ${CHANNEL_LABEL[r.channel!]}`, style: "bg-sky-50 text-sky-700" }
+                : r.opted_out
                 ? { text: "Pidió no recibir", style: "bg-red-50 text-red-700" }
                 : r.consent === "granted"
                   ? { text: "WhatsApp autorizado", style: "bg-emerald-50 text-emerald-700" }
@@ -151,16 +157,16 @@ function Contacts({ mayAssign }: { mayAssign: boolean }) {
                   <td className="px-5 py-3">
                     <span className="flex items-center gap-3">
                       {r.conversation_id ? (
-                        <Avatar name={r.name} phone={r.phone} size="size-10" />
+                        <Avatar name={r.name} phone={r.phone} channel={r.channel} src={r.avatar} size="size-10" />
                       ) : (
                         <span className="grid size-10 place-items-center rounded-full bg-primary-soft text-xs font-bold text-primary">
                           {initials(r.name, r.phone)}
                         </span>
                       )}
                       <span>
-                        <strong className="block">{r.name || nice(r.phone)}</strong>
+                        <strong className="block">{displayName(r)}</strong>
                         <span className="text-xs text-muted">
-                          {nice(r.phone)}
+                          {social ? CHANNEL_LABEL[r.channel!] : nice(r.phone)}
                           {r.origin === "tiktok_live" ? " · LIVE" : ""}
                         </span>
                       </span>
@@ -207,7 +213,11 @@ function Contacts({ mayAssign }: { mayAssign: boolean }) {
                   </td>
                   <td className="px-2 py-3 text-right">
                     <a
-                      href={`/whatsapp?phone=${encodeURIComponent(r.phone ?? "")}`}
+                      href={
+                        social && r.conversation_id
+                          ? `/embudos?conversation=${r.conversation_id}`
+                          : `/whatsapp?phone=${encodeURIComponent(r.phone ?? "")}`
+                      }
                       className="rounded-xl border border-line px-3 py-1.5 text-xs font-bold text-primary hover:bg-primary-soft"
                     >
                       Abrir chat
@@ -443,7 +453,8 @@ export function CrmPage() {
           <Stat
             icon={<Smartphone size={18} />}
             value={summary?.ready_for_whatsapp ?? "—"}
-            label="Listos para WhatsApp"
+            label="Autorizaron recibir WhatsApp"
+            hint="Aceptaron recibir mensajes (se marca en su ficha). Las difusiones solo llegan a ellos."
             tone="bg-emerald-50 text-emerald-600"
           />
           {summary?.campaigns != null && (

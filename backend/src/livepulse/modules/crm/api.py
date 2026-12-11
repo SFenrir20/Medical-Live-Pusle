@@ -567,7 +567,7 @@ async def contacts(q: str = Query('', max_length=100),
     WhatsApp-only numbers, most recent activity first."""
     me = who['user_id']
     if settings.wa_send_via == 'cloud':
-        query = matching(visible_conversations(who), q)
+        query = matching(visible_conversations(who, include_incoming=True), q)
         if stage:
             query = query.where(func.coalesce(PhoneRegistry.status, ChatConversation.stage) == stage)
         rows = (await session.execute(query.order_by(ChatConversation.last_message_at.desc().nullslast(),
@@ -667,7 +667,7 @@ async def summary(who=Depends(reader), session=Depends(get_session)):
     if 'wa:read_all' not in perms(who):
         in_chat = in_chat.where(sites.visible_to(who['user_id'], ChatConversation.advisor_id))
     if settings.wa_send_via == 'cloud':
-        personal = visible_conversations(who)
+        personal = visible_conversations(who, include_incoming=True)
         total = select(func.count()).select_from(personal.subquery())
         in_chat = select(func.count()).select_from(personal.where(ChatConversation.archived.is_(False)).subquery())
         ready = ready.where(ChatConsent.phone.in_(personal.with_only_columns(ChatConversation.phone)))

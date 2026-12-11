@@ -1,3 +1,4 @@
+import { NotificationBell } from "./NotificationBell";
 import { PrimaryNav } from "./PrimaryNav";
 import { LogOut } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
@@ -42,6 +43,7 @@ export function AppNav() {
           <PrimaryNav active={active} />
         </div>
         <div className="flex items-center gap-2">
+          <NotificationBell />
           {onShift && <PresenceControl presence={presence} failed={failed} onChange={setStatus} />}
           <button
             type="button"
