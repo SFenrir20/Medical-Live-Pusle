@@ -17,6 +17,7 @@ import hashlib
 import hmac
 import json
 import logging
+import re
 from datetime import datetime, timezone
 from uuid import NAMESPACE_URL, uuid5
 
@@ -137,6 +138,8 @@ def events_of(payload: dict) -> list[dict]:
                      for c in value.get('contacts') or []}
             for message in value.get('messages') or []:
                 sender, wamid = message.get('from'), message.get('id')
+                if not sender and wamid and message.get('from_user_id'):
+                    continue                    # a person with a WhatsApp username: see bsuid_events_of
                 if not sender or not wamid:
                     # Without a phone there is no chat to put it in. Only the names of the fields are
                     # logged (never their values), to see what Meta sent instead of `from`.
@@ -164,6 +167,37 @@ def events_of(payload: dict) -> list[dict]:
                 out.append({'id': event_id('status', wamid, state), 'type': 'receipt',
                             'phone': f'+{recipient}', 'external_id': wamid, 'status': state,
                             'at': stamp(status.get('timestamp')), 'clock': 'provider'})
+    return out
+
+
+BSUID = re.compile(r'^[A-Z]{2}(\.[A-Za-z0-9]{1,128})+$')
+
+
+def bsuid_events_of(payload: dict) -> list[dict]:
+    """Messages from people who write with a WhatsApp username and gave no phone: Meta sends only their
+    business-scoped user id (`from_user_id`) and no `from`. They become conversations of the WhatsApp
+    channel identified by that id, like Messenger people are identified by theirs."""
+    wanted = settings.wa_cloud_phone_number_id
+    out: list[dict] = []
+    for entry in payload.get('entry') or []:
+        for change in entry.get('changes') or []:
+            value = change.get('value') or {}
+            if change.get('field') != 'messages' or value.get('messaging_product') != 'whatsapp':
+                continue
+            if not wanted or (value.get('metadata') or {}).get('phone_number_id') != wanted:
+                continue
+            names = {c.get('user_id'): ((c.get('profile') or {}).get('name')
+                                        or (c.get('profile') or {}).get('username'))
+                     for c in value.get('contacts') or [] if isinstance(c, dict)}
+            for message in value.get('messages') or []:
+                ref, wamid = message.get('from_user_id'), message.get('id')
+                if message.get('from') or not wamid or not isinstance(ref, str) or not BSUID.match(ref):
+                    continue
+                name = names.get(ref)
+                out.append({'ref': ref, 'message_id': str(wamid)[:128], 'text': text_of(message),
+                            'at': datetime.fromisoformat(stamp(message.get('timestamp'))), 'from_me': False,
+                            'name': name[:128] if isinstance(name, str) and name else None,
+                            'sender_key': wanted})
     return out
 
 
@@ -277,6 +311,12 @@ async def receive(request: Request, session=Depends(get_session)):
         except service.MirrorEventError as exc:
             # A bad item must not make Meta resend the whole delivery for days: it is skipped.
             log.warning('WhatsApp Cloud event skipped (reason=%s)', exc.code)
+    for event in bsuid_events_of(payload):
+        try:
+            async with session.begin_nested():
+                done += await dm.ingest_dm(session, service.CHANNEL, **event)
+        except (dm.DmError, ValueError, OverflowError, OSError) as exc:
+            log.warning('WhatsApp Cloud user-id message skipped (reason=%s)', getattr(exc, 'code', type(exc).__name__))
     await session.commit()
     seen = census(payload)
     if seen['other_number'] or (seen['messages'] and not done):

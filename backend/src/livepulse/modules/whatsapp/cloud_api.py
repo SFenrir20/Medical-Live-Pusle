@@ -132,11 +132,14 @@ async def sender_phone() -> str:
     return phone.strip()
 
 
-async def send_text(phone: str, text: str) -> str:
+async def send_text(phone: str | None, text: str, *, user_id: str | None = None) -> str:
+    """Free text to a phone number, or to a business-scoped user id (BSUID) when the person writes with a
+    WhatsApp username and Meta gave no phone: that goes in `recipient`, never in `to`."""
     creds = credentials()
     number = creds.number_id if creds else ''
+    who = {'recipient': user_id} if phone is None and user_id else {'to': to_number(phone or '')}
     body = await _post(f'{number}/messages', {
-        'messaging_product': 'whatsapp', 'recipient_type': 'individual', 'to': to_number(phone),
+        'messaging_product': 'whatsapp', 'recipient_type': 'individual', **who,
         'type': 'text', 'text': {'preview_url': False, 'body': text}})
     return wamid(body)
 

@@ -38,10 +38,15 @@ async def send(session, conversation, actor: str, request_id: str, *, text: str 
         if previous.conversation_id != conversation.id or previous.author_id != actor or previous.body != shown:
             raise HTTPException(409, 'El identificador de envío ya corresponde a otro mensaje.')
         return previous
+    by_user_id = conversation.phone is None and bool(conversation.contact_ref)
+    if by_user_id and template is not None:
+        raise HTTPException(409, 'Esta persona escribe con un nombre de usuario de WhatsApp y no compartió su '
+                                 'número: solo puedes responderle con texto dentro de las 24 horas.')
     check_can_send(conversation, template=template is not None)
-    if await session.get(OptOut, conversation.phone) is not None:
+    if conversation.phone and await session.get(OptOut, conversation.phone) is not None:
         raise HTTPException(409, 'La persona pidió no recibir mensajes.')
     phone, conversation_id = conversation.phone, conversation.id
+    user_id = conversation.contact_ref if by_user_id else None
     message = ChatMessage(conversation_id=conversation_id, direction='out', author_kind='agent',
                           author_id=actor, body=shown, status='sending', wa_request_id=request_id,
                           template_preview=template.get('preview') if template else None,
@@ -56,7 +61,7 @@ async def send(session, conversation, actor: str, request_id: str, *, text: str 
             wamid = await cloud_api.send_template(phone, template['name'], template['language'],
                                                   template['variables'], template.get('image_url'))
         else:
-            wamid = await cloud_api.send_text(phone, shown)
+            wamid = await cloud_api.send_text(phone, shown, user_id=user_id)
         failure = None
     except cloud_api.CloudError as exc:
         wamid, failure = None, exc

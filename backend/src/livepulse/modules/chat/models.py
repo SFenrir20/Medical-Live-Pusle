@@ -51,7 +51,7 @@ class ChatConversation(Base):
     channel_id = Column(String(32), ForeignKey('chat_channels.id'), nullable=False)
     sender_key = Column(String(64), nullable=False, server_default='')
     phone = Column(String(20))                               # E.164; empty for Messenger / Instagram
-    contact_ref = Column(String(64))                         # the person's id on Messenger / Instagram
+    contact_ref = Column(String(140))                        # the person's id on Messenger / Instagram / WhatsApp (BSUID)
     contact_name = Column(String(128))
     avatar_url = Column(String(1024))                        # Messenger / Instagram photo (Meta's CDN link, it expires)
     avatar_at = Column(DateTime(timezone=True))              # when the profile was last read from Meta

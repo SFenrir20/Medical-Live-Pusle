@@ -143,7 +143,10 @@ function Contacts({ mayAssign }: { mayAssign: boolean }) {
             {rows.map((r) => {
               const editable = !!r.conversation_id && (r.is_mine || mayAssign);
               const social = !!r.channel && r.channel !== "whatsapp";
-              const consent = social
+              const noPhone = !r.phone && !social;   // writes from a WhatsApp username, Meta gave no number
+              const consent = noPhone
+                ? { text: "Usuario de WhatsApp (sin número)", style: "bg-sky-50 text-sky-700" }
+                : social
                 ? { text: `Responde por ${CHANNEL_LABEL[r.channel!]}`, style: "bg-sky-50 text-sky-700" }
                 : r.opted_out
                 ? { text: "Pidió no recibir", style: "bg-red-50 text-red-700" }
@@ -166,7 +169,7 @@ function Contacts({ mayAssign }: { mayAssign: boolean }) {
                       <span>
                         <strong className="block">{displayName(r)}</strong>
                         <span className="text-xs text-muted">
-                          {social ? CHANNEL_LABEL[r.channel!] : nice(r.phone)}
+                          {social ? CHANNEL_LABEL[r.channel!] : noPhone ? "WhatsApp · sin número" : nice(r.phone)}
                           {r.origin === "tiktok_live" ? " · LIVE" : ""}
                         </span>
                       </span>
@@ -214,7 +217,7 @@ function Contacts({ mayAssign }: { mayAssign: boolean }) {
                   <td className="px-2 py-3 text-right">
                     <a
                       href={
-                        social && r.conversation_id
+                        (social || noPhone) && r.conversation_id
                           ? `/embudos?conversation=${r.conversation_id}`
                           : `/whatsapp?phone=${encodeURIComponent(r.phone ?? "")}`
                       }
