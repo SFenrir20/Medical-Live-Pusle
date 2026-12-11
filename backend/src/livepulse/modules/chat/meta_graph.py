@@ -125,6 +125,19 @@ def safe_picture(link) -> str | None:
     return link
 
 
+async def log_token_owner(acc: Account) -> None:
+    """When a lookup is refused, say which page the token belongs to next to the configured one (page
+    ids are not secrets): a token of another page is the most common reason."""
+    try:
+        async with httpx.AsyncClient(timeout=PROFILE_TIMEOUT) as client:
+            response = await client.get(url(acc, 'me'), params={'fields': 'id'},
+                                        headers={'Authorization': f'Bearer {acc.token}'})
+        owner = response.json().get('id') if response.status_code < 400 else None
+    except (httpx.HTTPError, ValueError, AttributeError):
+        owner = None
+    log.warning('The token belongs to id=%s and the configured account is %s', owner, acc.sender)
+
+
 async def profile(kind: str, ref: str) -> Profile:
     """The person's name and photo, if Meta shares them. Best effort: any failure is just "nothing"."""
     acc = account(kind)
@@ -143,6 +156,8 @@ async def profile(kind: str, ref: str) -> Profile:
             # Codes only: Meta's text can echo the token, so it never reaches the log.
             log.warning('Meta did not share the %s profile (status=%s code=%s subcode=%s)', kind,
                         response.status_code, error.get('code'), error.get('error_subcode'))
+            if error.get('code') == 100:
+                await log_token_owner(acc)
             return Profile()
         data = response.json()
     except (httpx.HTTPError, ValueError) as exc:
