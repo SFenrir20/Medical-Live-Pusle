@@ -272,3 +272,18 @@ async def test_the_graph_request_and_its_errors_never_expose_the_token(monkeypat
             await meta_graph.send_text('messenger', PERSON, 'hola')
         assert problem.value.definitive is definitive and words in problem.value.message
         assert TOKEN not in problem.value.message
+
+
+async def test_a_refused_profile_is_logged_with_codes_only(monkeypatch, caplog):
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(400, json={'error': {'message': f'Invalid OAuth {TOKEN}', 'code': 100,
+                                                    'error_subcode': 33}})
+
+    real = httpx.AsyncClient
+    transport = httpx.MockTransport(handler)
+    monkeypatch.setattr(meta_graph.httpx, 'AsyncClient', lambda **kw: real(transport=transport, **kw))
+    monkeypatch.setattr(settings, 'meta_messenger_page_id', PAGE)
+    monkeypatch.setattr(settings, 'meta_messenger_token', TOKEN)
+    with caplog.at_level('WARNING', logger=meta_graph.log.name):
+        assert await meta_graph.profile('messenger', PERSON) == meta_graph.Profile()
+    assert 'status=400 code=100 subcode=33' in caplog.text and TOKEN not in caplog.text

@@ -136,9 +136,17 @@ async def profile(kind: str, ref: str) -> Profile:
             response = await client.get(url(acc, ref), params={'fields': fields},
                                         headers={'Authorization': f'Bearer {acc.token}'})
         if response.status_code >= 400:
+            try:
+                error = (response.json() or {}).get('error') or {}
+            except ValueError:
+                error = {}
+            # Codes only: Meta's text can echo the token, so it never reaches the log.
+            log.warning('Meta did not share the %s profile (status=%s code=%s subcode=%s)', kind,
+                        response.status_code, error.get('code'), error.get('error_subcode'))
             return Profile()
         data = response.json()
-    except (httpx.HTTPError, ValueError):
+    except (httpx.HTTPError, ValueError) as exc:
+        log.warning('Could not read the %s profile (%s)', kind, type(exc).__name__)
         return Profile()
     if not isinstance(data, dict):
         return Profile()
