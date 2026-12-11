@@ -53,10 +53,12 @@ def meta(monkeypatch):
         error = None
 
     fake = Fake()
-    fake.texts, fake.templates = [], []
+    fake.texts, fake.templates, fake.user_texts = [], [], []
 
-    async def send_text(phone, text):
+    async def send_text(phone, text, user_id=None):
         fake.texts.append((phone, text))
+        if user_id:
+            fake.user_texts.append((user_id, text))
         if fake.error:
             raise fake.error
         return f'wamid.T{len(fake.texts)}'
@@ -557,3 +559,48 @@ async def test_a_new_broadcast_leaves_out_who_already_got_that_template(env, clo
     only_old = {'direct_phones': ['987654321'], 'consent_confirmed': True}
     refused = await client.post(path, headers=auth('sup'), json={**draft, 'name': 'Tercera', 'audience': only_old})
     assert refused.status_code == 422 and 'ya recibieron' in refused.text
+
+
+BSUID = 'PE.13491208655302741918'
+
+
+def username_delivery(text='Hola, quiero una cita', wamid='wamid.U1', name='Rosa Quispe'):
+    """What Meta sends when the person writes with a WhatsApp username and shares no phone."""
+    value = {'messaging_product': 'whatsapp', 'metadata': {'phone_number_id': '15167466',
+                                                           'display_phone_number': '51900000000'},
+             'contacts': [{'profile': {'name': name, 'username': 'rosaq'}, 'user_id': BSUID}],
+             'messages': [{'from_user_id': BSUID, 'id': wamid, 'timestamp': '1800000000', 'type': 'text',
+                           'text': {'body': text}}]}
+    body = json.dumps({'object': 'whatsapp_business_account',
+                       'entry': [{'id': 'waba', 'changes': [{'field': 'messages', 'value': value}]}]}).encode()
+    digest = hmac.new(SECRET.encode(), body, hashlib.sha256).hexdigest()
+    return body, {'X-Hub-Signature-256': f'sha256={digest}', 'Content-Type': 'application/json'}
+
+
+async def test_a_person_with_a_whatsapp_username_becomes_a_chat_and_can_be_answered_by_user_id(
+        env, cloud, meta, caplog):
+    client, factory = env
+    body, headers = username_delivery()
+    with caplog.at_level('WARNING', logger='livepulse'):
+        assert (await client.post(HOOK, content=body, headers=headers)).json() == {'received': 1}
+        assert (await client.post(HOOK, content=body, headers=headers)).json() == {'received': 0}   # Meta resends
+    assert not any(BSUID in r.getMessage() or 'quiero una cita' in r.getMessage() for r in caplog.records)
+
+    async with factory() as s:
+        row = (await s.scalars(select(ChatConversation))).one()
+        assert (row.channel_id, row.phone, row.contact_ref, row.contact_name) == (
+            service.CHANNEL, None, BSUID, 'Rosa Quispe')
+        assert row.sender_key == '15167466' and row.unread == 1 and row.last_inbound_at is not None
+    contacts = (await client.get('/api/crm/contacts', headers=auth('sup'))).json()['items']
+    assert [(c['channel'], c['phone'], c['name']) for c in contacts] == [('whatsapp', None, 'Rosa Quispe')]
+
+    assert (await client.post(f'{WA}/conversations/{row.id}/claim', headers=auth('sup'))).status_code == 200
+    sent = await text(client, row.id, 'Claro, te ayudo', user='sup')
+    assert sent.status_code == 202 and sent.json()['status'] == 'sent', sent.text
+    assert meta.user_texts == [(BSUID, 'Claro, te ayudo')] and meta.texts == [(None, 'Claro, te ayudo')]
+
+    # A template needs a phone number, so it is refused with the reason instead of sent to nobody.
+    await sync(client)
+    refused = await client.post(f'{WA}/conversations/{row.id}/template', headers=auth('sup'),
+                                json={'request_id': str(uuid4()), 'template_id': '102', 'variables': ['Rosa']})
+    assert refused.status_code == 409 and meta.templates == []

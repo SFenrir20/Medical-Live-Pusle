@@ -15,7 +15,7 @@ from .models import ChatChannel, ChatConversation, ChatMessage
 from .service import aware, utcnow
 
 PLATFORMS = {'messenger': 'Messenger', 'instagram': 'Instagram', 'tiktok': 'TikTok'}
-REF = re.compile(r'^[A-Za-z0-9_.:-]{3,64}$')
+REF = re.compile(r'^[A-Za-z0-9_.:-]{3,140}$')
 
 
 class DmError(ValueError):
@@ -37,14 +37,15 @@ async def ensure_channel(session, kind: str) -> None:
             pass
 
 
-async def conversation_for(session, kind: str, ref: str, name: str | None = None) -> ChatConversation:
+async def conversation_for(session, kind: str, ref: str, name: str | None = None, *,
+                           sender_key: str = '') -> ChatConversation:
     row = await session.scalar(select(ChatConversation).where(
         ChatConversation.channel_id == kind, ChatConversation.contact_ref == ref))
     if row is not None:
         if name and not row.contact_name:
             row.contact_name = name[:128]
         return row
-    row = ChatConversation(channel_id=kind, contact_ref=ref, phone=None, tags=[],
+    row = ChatConversation(channel_id=kind, contact_ref=ref, phone=None, tags=[], sender_key=sender_key,
                            contact_name=name[:128] if name else None, bot_active=False,
                            created_at=utcnow())
     try:
@@ -58,12 +59,13 @@ async def conversation_for(session, kind: str, ref: str, name: str | None = None
 
 
 async def ingest_dm(session, kind: str, *, ref: str, message_id: str, text: str, at: datetime,
-                    from_me: bool, name: str | None = None) -> bool:
+                    from_me: bool, name: str | None = None, sender_key: str = '') -> bool:
     """Store one direct message. Returns False if it was already stored (a replay)."""
     if not REF.match(ref or '') or not message_id or len(message_id) > 128 or '\x00' in text:
         raise DmError('invalid_dm')
-    await ensure_channel(session, kind)
-    conversation = await conversation_for(session, kind, ref, name)
+    if kind in PLATFORMS:               # WhatsApp people without a phone use the WhatsApp channel, already there
+        await ensure_channel(session, kind)
+    conversation = await conversation_for(session, kind, ref, name, sender_key=sender_key)
     if await session.scalar(select(ChatMessage.id).where(
             ChatMessage.conversation_id == conversation.id, ChatMessage.external_id == message_id)):
         return False
