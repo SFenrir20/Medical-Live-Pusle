@@ -138,6 +138,11 @@ def events_of(payload: dict) -> list[dict]:
             for message in value.get('messages') or []:
                 sender, wamid = message.get('from'), message.get('id')
                 if not sender or not wamid:
+                    # Without a phone there is no chat to put it in. Only the names of the fields are
+                    # logged (never their values), to see what Meta sent instead of `from`.
+                    log.warning('WhatsApp Cloud message without phone or id (type=%s fields=%s contact_fields=%s)',
+                                str(message.get('type'))[:20], sorted(str(k)[:30] for k in message)[:15],
+                                sorted({str(k)[:30] for c in value.get('contacts') or [] for k in c})[:10])
                     continue
                 event = {'id': event_id('message', wamid), 'type': 'message', 'phone': f'+{sender}',
                          'external_id': wamid, 'from_me': False, 'at': stamp(message.get('timestamp')),
