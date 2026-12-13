@@ -32,6 +32,7 @@ import {
   X,
 } from "lucide-react";
 import type {
+  Channel,
   ConversationItem,
   CrmDetail,
   Message,
@@ -125,6 +126,7 @@ const MessageRow = memo(function MessageRow({
   unreadDivider,
   messengerName,
   messengerPhoto,
+  channel = "whatsapp",
 }: {
   m: Message;
   tail: boolean;
@@ -134,6 +136,8 @@ const MessageRow = memo(function MessageRow({
   unreadDivider: boolean;
   messengerName?: string | null;
   messengerPhoto?: string | null;
+  /** Network of the conversation: attachments of Messenger / Instagram are never downloaded. */
+  channel?: Channel;
 }) {
   const out = m.direction === "out";
   const holder = !m.media ? placeholderOf(m.body) : null;
@@ -141,7 +145,8 @@ const MessageRow = memo(function MessageRow({
     m.media ? (m.body === "[Imagen]" ? "" : m.body) : holder ? holder.caption : m.body
   ).trim();
   const old = Date.now() - new Date(m.at).getTime() > PLACEHOLDER_AFTER_DAYS * 86400000;
-  const gone = !!holder && (m.media_unavailable || old);
+  const social = channel !== "whatsapp";
+  const gone = !!holder && (social || m.media_unavailable || old);
   const bare = m.media?.kind === "sticker" && !caption;
   const time = (
     <span
@@ -178,7 +183,13 @@ const MessageRow = memo(function MessageRow({
         >
           {out && label && !bare && (
             <p className="mb-0.5 text-xs font-semibold" style={{ color: authorColor(m) }}>
-              {m.author_kind === "agent" ? m.author_name || m.author_id : m.is_broadcast ? "Difusión de Social Pulse" : "Desde el teléfono"}
+              {m.author_kind === "agent"
+                ? m.author_name || m.author_id
+                : m.is_broadcast
+                  ? "Difusión de Social Pulse"
+                  : social
+                    ? `Desde ${CHANNEL_LABEL[channel]} (fuera del CRM)`
+                    : "Desde el teléfono"}
             </p>
           )}
           {m.quoted_body && (
@@ -202,7 +213,9 @@ const MessageRow = memo(function MessageRow({
             <p className="flex items-center gap-2 py-1 text-[13px] italic text-[#667781]">
               <FileQuestion size={16} className="shrink-0" />
               {gone
-                ? `${holder.label} no disponible en el CRM. Ábrelo en el teléfono.`
+                ? social
+                  ? `${holder.label}: el CRM aún no muestra adjuntos de ${CHANNEL_LABEL[channel]}. Míralo en ${channel === "messenger" ? "Meta Business Suite" : "la app"}.`
+                  : `${holder.label} no disponible en el CRM. Ábrelo en el teléfono.`
                 : `Recuperando ${holder.label.toLowerCase()} de WhatsApp…`}
             </p>
           )}
@@ -607,6 +620,7 @@ export function ChatThread({
               }
               unreadDivider={i === dividerAt}
               messengerName={head.channel === "messenger" ? head.name ?? null : undefined}
+              channel={head.channel ?? "whatsapp"}
               messengerPhoto={head.avatar}
             />
           );
