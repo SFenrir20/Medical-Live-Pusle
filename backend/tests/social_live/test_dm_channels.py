@@ -243,3 +243,105 @@ async def test_the_bell_works_with_the_official_api_whose_visibility_rules_query
     res = await client.get(f'{CRM}/notifications', headers=auth('sup'), params={'after': base['last_id']})
     assert res.status_code == 200, res.text
     assert [(i['kind'], i['channel']) for i in res.json()['items']] == [('lead', 'messenger')]
+
+
+# ---- files (photos, audio, documents) ------------------------------------------------------------
+
+import httpx  # noqa: E402
+
+from livepulse.modules.chat import dm_media  # noqa: E402
+
+PHOTO = 'https://scontent.xx.fbcdn.net/v/t1.15752-9/foto.jpg?_nc_cat=1&oh=abc'
+
+
+@pytest.fixture
+def files(monkeypatch):
+    calls = []
+    state = {'ok': True}
+
+    async def download(url, kind):
+        calls.append((url, kind))
+        return ('image/jpeg', b'\xff\xd8JPEGDATA') if state['ok'] else None
+
+    monkeypatch.setattr(dm_media, 'download', download)
+    return calls, state
+
+
+def photo(url=PHOTO, kind='image'):
+    return [{'type': kind, 'payload': {'url': url}}]
+
+
+async def thread_of(client, user='sup'):
+    (item,) = await listed(client, user)
+    return item, (await client.get(f'{WA}/conversations/{item["id"]}', headers=auth(user))).json()['messages']
+
+
+async def test_a_photo_sent_by_the_person_is_copied_and_shown_in_the_chat(env, meta, files):
+    client, _ = env
+    calls, _ = files
+    assert (await send(client, 'page', inbound(text=None, attachments=photo()))).status_code == 200
+    item, messages = await thread_of(client)
+    (m,) = messages
+    assert m['media']['kind'] == 'image' and m['body'] == '' and calls == [(PHOTO, 'image')]
+    assert item['last']['kind'] == 'image'
+    got = await client.get(f'{WA}/messages/{m["id"]}/media', headers=auth('sup'))
+    assert got.status_code == 200 and got.content == b'\xff\xd8JPEGDATA'
+    assert got.headers['content-type'] == 'image/jpeg' and got.headers['content-disposition'] == 'inline'
+    assert len(calls) == 1                                  # served from the copy, Meta is not asked again
+
+
+async def test_a_photo_the_page_sent_from_business_suite_is_shown_too(env, meta, files):
+    client, _ = env
+    echo = {'sender': {'id': PAGE}, 'recipient': {'id': PERSON}, 'timestamp': 1_800_000_000_000,
+            'message': {'mid': 'm_ECHO', 'is_echo': True, 'attachments': photo()}}
+    assert (await send(client, 'page', inbound(), echo)).status_code == 200
+    _, messages = await thread_of(client)
+    out = [m for m in messages if m['direction'] == 'out']
+    assert len(out) == 1 and out[0]['media']['kind'] == 'image'
+
+
+async def test_if_meta_does_not_answer_the_file_is_fetched_when_someone_opens_it(env, meta, files):
+    client, _ = env
+    calls, state = files
+    state['ok'] = False
+    assert (await send(client, 'page', inbound(text=None, attachments=photo()))).status_code == 200
+    _, (m,) = await thread_of(client)
+    path = f'{WA}/messages/{m["id"]}/media'
+    assert (await client.get(path, headers=auth('sup'))).status_code == 503
+    state['ok'] = True
+    assert (await client.get(path, headers=auth('sup'))).content == b'\xff\xd8JPEGDATA'
+    assert len(calls) == 3
+
+
+async def test_links_that_are_not_meta_servers_are_never_followed(env, meta, files):
+    client, _ = env
+    calls, _ = files
+    bad = inbound(text=None, attachments=photo('https://evil.example.com/x.jpg'))
+    assert (await send(client, 'page', bad)).status_code == 200
+    _, (m,) = await thread_of(client)
+    assert m['media'] is None and 'consultar en el teléfono' in m['body'] and calls == []
+
+
+async def test_the_downloader_checks_every_redirect_the_type_and_the_size(monkeypatch):
+    routes = {
+        'https://lookaside.fbsbx.com/ok': httpx.Response(302, headers={'location': 'https://scontent.xx.fbcdn.net/a.jpg'}),
+        'https://scontent.xx.fbcdn.net/a.jpg': httpx.Response(200, content=b'img', headers={'content-type': 'image/jpeg'}),
+        'https://lookaside.fbsbx.com/away': httpx.Response(302, headers={'location': 'http://169.254.169.254/latest'}),
+        'https://lookaside.fbsbx.com/html': httpx.Response(200, content=b'<script>', headers={'content-type': 'text/html'}),
+        'https://lookaside.fbsbx.com/big': httpx.Response(200, content=b'x' * (8 * 1024 * 1024 + 1),
+                                                         headers={'content-type': 'image/png'}),
+    }
+    seen = []
+
+    def handler(request):
+        seen.append(str(request.url))
+        return routes[str(request.url)]
+
+    real = httpx.AsyncClient
+    monkeypatch.setattr(dm_media.httpx, 'AsyncClient',
+                        lambda **kw: real(transport=httpx.MockTransport(handler), **kw))
+    assert await dm_media.download('https://lookaside.fbsbx.com/ok', 'image') == ('image/jpeg', b'img')
+    assert await dm_media.download('https://lookaside.fbsbx.com/away', 'image') is None
+    assert 'http://169.254.169.254/latest' not in seen
+    assert await dm_media.download('https://lookaside.fbsbx.com/html', 'image') is None
+    assert await dm_media.download('https://lookaside.fbsbx.com/big', 'image') is None

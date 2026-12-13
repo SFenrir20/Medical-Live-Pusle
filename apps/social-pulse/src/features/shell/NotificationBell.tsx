@@ -3,7 +3,7 @@ import { Bell, BellRing, UserPlus } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 import { Avatar } from "@/features/chats/ConversationList";
 import { CHANNEL_LABEL, ago, displayName, previewOf } from "@/features/chats/format";
-import { ring, useNotifications } from "./useNotifications";
+import { useNotifications } from "./useNotifications";
 
 function Switch({ on, label, onChange }: { on: boolean; label: string; onChange: (v: boolean) => void }) {
   return (
@@ -24,7 +24,10 @@ function Switch({ on, label, onChange }: { on: boolean; label: string; onChange:
 export function NotificationBell() {
   const { user } = useAuth();
   const mayRead = !!user?.permissions.includes("wa:read");
-  const { items, seen, unseen, prefs, setPrefs, markSeen } = useNotifications(user?.id, mayRead);
+  const { items, seen, unseen, prefs, setPrefs, markSeen, dismiss, clear } = useNotifications(
+    user?.id,
+    mayRead,
+  );
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const [blocked, setBlocked] = useState(false);
@@ -72,17 +75,25 @@ export function NotificationBell() {
         <div className="absolute right-0 z-40 mt-2 w-[22rem] max-w-[92vw] overflow-hidden rounded-2xl border border-line bg-white shadow-lg">
           <div className="flex items-center justify-between border-b border-line px-4 py-3">
             <h3 className="text-sm font-bold">Notificaciones</h3>
-            {unseen > 0 && (
-              <button type="button" onClick={markSeen} className="text-xs font-bold text-primary">
-                Marcar como vistas
-              </button>
-            )}
+            <span className="flex gap-3">
+              {unseen > 0 && (
+                <button type="button" onClick={markSeen} className="text-xs font-bold text-primary">
+                  Marcar como vistas
+                </button>
+              )}
+              {items.length > 0 && (
+                <button type="button" onClick={clear} className="text-xs font-bold text-muted hover:text-ink">
+                  Borrar todo
+                </button>
+              )}
+            </span>
           </div>
           <ul className="max-h-80 divide-y divide-slate-100 overflow-y-auto">
             {items.map((n) => (
               <li key={n.id}>
                 <a
                   href={`/embudos?conversation=${n.conversation_id}`}
+                  onClick={() => dismiss(n.id)}
                   className={`flex items-center gap-3 px-4 py-3 hover:bg-slate-50 ${n.id > seen ? "bg-primary-soft/40" : ""}`}
                 >
                   <Avatar name={n.name} phone={n.phone} channel={n.channel} src={n.avatar} size="size-9" />
@@ -105,7 +116,7 @@ export function NotificationBell() {
             ))}
             {!items.length && (
               <li className="px-4 py-8 text-center text-sm text-muted">
-                Aquí verás a los leads y mensajes nuevos apenas lleguen.
+                Aquí verás a los leads y mensajes nuevos apenas lleguen. Se borran solos a los 3 días.
               </li>
             )}
           </ul>
@@ -117,12 +128,6 @@ export function NotificationBell() {
                 El navegador no dio permiso. Actívalo en el candado de la barra de direcciones.
               </p>
             )}
-            <div className="flex items-center justify-between text-[11px] text-muted">
-              <span>Lead = alguien que escribe por primera vez.</span>
-              <button type="button" onClick={() => ring("lead")} className="font-bold text-primary">
-                Probar sonido
-              </button>
-            </div>
           </div>
         </div>
       )}

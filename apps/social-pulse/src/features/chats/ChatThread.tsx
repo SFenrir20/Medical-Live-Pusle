@@ -214,7 +214,7 @@ const MessageRow = memo(function MessageRow({
               <FileQuestion size={16} className="shrink-0" />
               {gone
                 ? social
-                  ? `${holder.label}: el CRM aún no muestra adjuntos de ${CHANNEL_LABEL[channel]}. Míralo en ${channel === "messenger" ? "Meta Business Suite" : "la app"}.`
+                  ? `${holder.label}: no se pudo copiar al CRM. Míralo en ${channel === "tiktok" ? "TikTok" : "Meta Business Suite"}.`
                   : `${holder.label} no disponible en el CRM. Ábrelo en el teléfono.`
                 : `Recuperando ${holder.label.toLowerCase()} de WhatsApp…`}
             </p>

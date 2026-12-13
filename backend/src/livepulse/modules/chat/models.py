@@ -13,6 +13,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    LargeBinary,
     String,
     Text,
     UniqueConstraint,
@@ -123,6 +124,22 @@ class ChatMessage(Base):
         Index('ix_chat_messages_author', 'author_kind', 'created_at'),
         Index('ix_chat_messages_sent', 'conversation_id', 'sent_at'),
     )
+
+
+
+class ChatAttachment(Base):
+    """The file of a Messenger / Instagram message. Meta only gives a link that expires, so the file is
+    copied here when it arrives (or, if that failed, the first time someone opens it)."""
+    __tablename__ = 'chat_attachments'
+    id = Column(PK_BIG, primary_key=True, autoincrement=True)
+    message_id = Column(PK_BIG, ForeignKey('chat_messages.id'), nullable=False, unique=True)
+    url = Column(Text)                                       # Meta's link; dropped once the file is here
+    mime = Column(String(100))
+    data = Column(LargeBinary)
+    size = Column(Integer)
+    attempts = Column(Integer, nullable=False, server_default='0')
+    fetched_at = Column(DateTime(timezone=True))
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
 
 
 class OptOut(Base):
