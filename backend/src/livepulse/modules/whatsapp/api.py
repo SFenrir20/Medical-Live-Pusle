@@ -24,7 +24,7 @@ from sqlalchemy.orm import aliased
 
 from ...shared.db import get_session
 from ..analytics.models import MonitorState, UserRole
-from ..chat import dm, meta_graph
+from ..chat import dm, dm_media, meta_graph
 from ..chat.models import DM_CHANNELS, ChatConversation, ChatMessage
 from ..chat.sender import sender_for, visible_sender
 from ..chat.service import aware
@@ -351,6 +351,8 @@ async def media(message_id: int, request: Request, who=Depends(reader), session=
     if kind not in MEDIA_RULES:
         raise HTTPException(404, 'Archivo no encontrado.')
     conversation, _ = await access(session, message.conversation_id, who)
+    if conversation.channel_id != service.CHANNEL:
+        return await social_media(session, message, kind, request)
     path, allowed, limit, inline = MEDIA_RULES[kind]
     try:
         data = await gateway.call(path + message.media_id)
@@ -367,7 +369,25 @@ async def media(message_id: int, request: Request, who=Depends(reader), session=
         raise HTTPException(502, 'Archivo dañado.') from None
     if len(content) > limit:
         raise HTTPException(413, f'El archivo supera los {limit // MB} MB.')
-    name = re.sub(r'[\x00-\x1f/\\\\"]', '_', message.media_name or 'documento')[:120]
+    return file_response(content, mime, inline, message.media_name, request)
+
+
+async def social_media(session, message, kind: str, request: Request):
+    """A Messenger / Instagram file, from the copy kept in the database (copied now if it is missing)."""
+    attachment = await dm_media.of_message(session, message.id)
+    if attachment is None or kind not in dm_media.RULES:
+        raise HTTPException(404, 'Archivo no encontrado.')
+    if not await dm_media.fetch(session, attachment, kind):
+        await session.commit()
+        raise HTTPException(503, 'No se pudo recuperar el archivo de Meta: puede haber vencido. Míralo en Meta Business Suite.')
+    await session.commit()
+    if not attachment.mime or not dm_media.allowed(kind, attachment.mime):
+        raise HTTPException(502, 'Formato de archivo no compatible.')
+    return file_response(attachment.data, attachment.mime, kind != 'document', message.media_name, request)
+
+
+def file_response(content: bytes, mime: str, inline: bool, filename: str | None, request: Request):
+    name = re.sub(r'[\x00-\x1f/\\\\"]', '_', filename or 'documento')[:120]
     headers = {'Cache-Control': 'private, max-age=86400', 'X-Content-Type-Options': 'nosniff',
                'Cross-Origin-Resource-Policy': 'same-origin', 'Accept-Ranges': 'bytes',
                'Content-Disposition': 'inline' if inline else f"attachment; filename*=UTF-8''{quote(name)}"}

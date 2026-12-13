@@ -10,8 +10,8 @@ from fastapi import HTTPException
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 
-from . import meta_graph
-from .models import ChatChannel, ChatConversation, ChatMessage
+from . import dm_media, meta_graph
+from .models import ChatAttachment, ChatChannel, ChatConversation, ChatMessage
 from .service import aware, utcnow
 
 PLATFORMS = {'messenger': 'Messenger', 'instagram': 'Instagram', 'tiktok': 'TikTok'}
@@ -59,7 +59,8 @@ async def conversation_for(session, kind: str, ref: str, name: str | None = None
 
 
 async def ingest_dm(session, kind: str, *, ref: str, message_id: str, text: str, at: datetime,
-                    from_me: bool, name: str | None = None, sender_key: str = '') -> bool:
+                    from_me: bool, name: str | None = None, sender_key: str = '',
+                    attachments: list[dict] | None = None, pending: list | None = None) -> bool:
     """Store one direct message. Returns False if it was already stored (a replay)."""
     if not REF.match(ref or '') or not message_id or len(message_id) > 128 or '\x00' in text:
         raise DmError('invalid_dm')
@@ -70,11 +71,22 @@ async def ingest_dm(session, kind: str, *, ref: str, message_id: str, text: str,
             ChatMessage.conversation_id == conversation.id, ChatMessage.external_id == message_id)):
         return False
     at = aware(at)
-    session.add(ChatMessage(
+    message = ChatMessage(
         conversation_id=conversation.id, direction='out' if from_me else 'in',
         author_kind='system' if from_me else 'contact', body=text,
         status='sent' if from_me else 'received', created_at=at, observed_at=utcnow(),
-        external_id=message_id, sent_at=at if from_me else None))
+        external_id=message_id, sent_at=at if from_me else None)
+    session.add(message)
+    if attachments:
+        # The first file becomes the message's media; it is downloaded right after (see receive_dms).
+        first = attachments[0]
+        message.media_id, message.media_kind = dm_media.new_media_id(), first['kind']
+        message.media_name = first.get('name')
+        await session.flush()
+        attachment = ChatAttachment(message_id=message.id, url=first['url'], attempts=0)
+        session.add(attachment)
+        if pending is not None:
+            pending.append((attachment, first['kind']))
     if not from_me:
         conversation.unread = (conversation.unread or 0) + 1
         if not conversation.last_inbound_at or at > aware(conversation.last_inbound_at):

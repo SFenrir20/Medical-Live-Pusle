@@ -52,7 +52,7 @@ function AudioPlayer({ id, media, out }: { id: number; media: Media; out: boolea
         <p>
           {broken
             ? "Tu navegador no puede reproducir este audio."
-            : "No se pudo recuperar el audio. Puede haber vencido en WhatsApp."}
+            : "No se pudo recuperar el audio. Puede haber vencido en su origen."}
         </p>
         <span className="flex gap-3">
           <button

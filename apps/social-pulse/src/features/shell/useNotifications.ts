@@ -4,6 +4,10 @@ import { CHANNEL_LABEL, displayName, previewOf } from "@/features/chats/format";
 
 const EVERY = 12000;
 const KEEP = 20;
+const MAX_AGE_DAYS = 3;          // older notices leave the bell on their own
+
+const fresh_ = (n: Notice) =>
+  !n.at || Date.now() - new Date(n.at).getTime() < MAX_AGE_DAYS * 86400000;
 
 type Stored = { cursor: number | null; items: Notice[]; seen: number };
 export type Prefs = { sound: boolean; desktop: boolean };
@@ -52,7 +56,10 @@ export function ring(kind: Notice["kind"] = "message") {
 export function useNotifications(userId: string | undefined, enabled: boolean) {
   const storeKey = `lp.notices.${userId}`;
   const prefKey = `lp.notice-prefs.${userId}`;
-  const [state, setState] = useState<Stored>(() => read(storeKey, { cursor: null, items: [], seen: 0 }));
+  const [state, setState] = useState<Stored>(() => {
+    const stored = read<Stored>(storeKey, { cursor: null, items: [], seen: 0 });
+    return { ...stored, items: stored.items.filter(fresh_) };
+  });
   const [prefs, setPrefsState] = useState<Prefs>(() => read(prefKey, { sound: true, desktop: false }));
   const live = useRef({ state, prefs });
   live.current = { state, prefs };
@@ -79,6 +86,7 @@ export function useNotifications(userId: string | undefined, enabled: boolean) {
         const fresh = before.cursor === null ? [] : data.items;
         const items = [...data.items.slice().reverse(), ...before.items]
           .filter((n, i, all) => all.findIndex((m) => m.id === n.id) === i)
+          .filter(fresh_)
           .slice(0, KEEP);
         const next: Stored = {
           cursor: data.last_id,
@@ -134,5 +142,20 @@ export function useNotifications(userId: string | undefined, enabled: boolean) {
     write(storeKey, next);
   }, [storeKey]);
 
-  return { items: state.items, seen: state.seen, unseen, prefs, setPrefs, markSeen };
+  const save = useCallback(
+    (items: Notice[]) => {
+      const next = { ...live.current.state, items };
+      setState(next);
+      write(storeKey, next);
+    },
+    [storeKey],
+  );
+  /** Opening a notice takes it out of the bell; "Borrar todo" empties it. New ones keep arriving. */
+  const dismiss = useCallback(
+    (id: number) => save(live.current.state.items.filter((n) => n.id !== id)),
+    [save],
+  );
+  const clear = useCallback(() => save([]), [save]);
+
+  return { items: state.items, seen: state.seen, unseen, prefs, setPrefs, markSeen, dismiss, clear };
 }

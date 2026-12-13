@@ -27,7 +27,7 @@ from sqlalchemy import select
 
 from ...shared.config import settings
 from ...shared.db import get_session
-from ..chat import dm
+from ..chat import dm, dm_media
 from ..chat.models import ChatConversation, ChatMessage
 from . import cloud_api, service
 from .models import WaTemplate
@@ -237,23 +237,38 @@ def dm_events_of(payload: dict) -> list[dict]:
                 at = datetime.fromtimestamp(int(item['timestamp']) / 1000, tz=timezone.utc)
             except (KeyError, TypeError, ValueError, OverflowError, OSError):
                 at = datetime.now(timezone.utc)
-            out.append({'ref': person.get('id'), 'message_id': message['mid'], 'text': dm_text(message),
-                        'from_me': echo, 'at': at})
+            files = dm_media.attachments_of(message)
+            text = dm_text(message)
+            if files:
+                text = (message.get('text') or '').strip()
+                extra = len(message.get('attachments') or []) - 1
+                if extra > 0:
+                    text = (text + f'\n[+{extra} archivo(s) más: míralos en Meta Business Suite]').strip()
+            out.append({'ref': person.get('id'), 'message_id': message['mid'], 'text': text,
+                        'from_me': echo, 'at': at, 'attachments': files})
     return out
+
+
+FILES_PER_DELIVERY = 4          # downloaded while Meta waits; the rest on first view
 
 
 async def receive_dms(session, kind: str, payload: dict):
     done = 0
+    pending: list = []
     for event in dm_events_of(payload):
         try:
             async with session.begin_nested():
-                fresh = await dm.ingest_dm(session, kind, **event)
+                fresh = await dm.ingest_dm(session, kind, **event, pending=pending)
                 if fresh and not event['from_me']:
                     await dm.learn_profile(session, await dm.conversation_for(session, kind, event['ref']))
                 done += fresh
         except (dm.DmError, ValueError, OverflowError, OSError) as exc:
             log.warning('Direct message skipped (platform=%s reason=%s)', kind, getattr(exc, 'code', type(exc).__name__))
     await session.commit()
+    if pending:
+        for attachment, file_kind in pending[:FILES_PER_DELIVERY]:
+            await dm_media.fetch(session, attachment, file_kind)
+        await session.commit()
     return {'received': done}
 
 

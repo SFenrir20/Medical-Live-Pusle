@@ -42,7 +42,7 @@ export function ChatImage({ messageId }: { messageId: number }) {
         </>
       ) : media.status === "error" ? (
         <div className="p-3 text-xs text-amber-800">
-          No se pudo recuperar la imagen. Puede haber vencido en WhatsApp.
+          No se pudo recuperar la imagen. Puede haber vencido en su origen.
           <button type="button" onClick={media.retry} className="ml-2 underline">
             Reintentar
           </button>
