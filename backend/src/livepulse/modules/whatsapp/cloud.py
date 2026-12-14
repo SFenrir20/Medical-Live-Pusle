@@ -11,8 +11,7 @@ events the WhatsApp mirror produces and go through the same ingestion (conversat
 funnels, rules), so the inbox does not care which of the two delivered them. Replays are harmless:
 each event gets a deterministic id derived from the Meta message id.
 
-Not here yet (next steps): sending through the Cloud API, templates, and downloading media
-(a photo or audio arrives as the same placeholder the mirror uses until then)."""
+Incoming attachments keep a media reference for authenticated retrieval when opened."""
 import hashlib
 import hmac
 import json
@@ -30,13 +29,13 @@ from ...shared.db import get_session
 from ..chat import dm, dm_media
 from ..chat.models import ChatConversation, ChatMessage
 from . import cloud_api, service
+from .cloud_content import attachment_of, text_of
 from .models import WaTemplate
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix='/api/whatsapp-cloud', tags=['whatsapp-cloud'])
 MAX_BODY = 1_000_000
-MEDIA_LABEL = {'image': 'Imagen', 'video': 'Video', 'audio': 'Audio', 'voice': 'Audio',
-               'document': 'Documento', 'sticker': 'Sticker'}
+
 
 
 def signature_ok(secret: str, body: bytes, header: str | None) -> bool:
@@ -55,25 +54,6 @@ def stamp(value) -> str:
 
 def event_id(*parts) -> str:
     return str(uuid5(NAMESPACE_URL, 'wa-cloud:' + ':'.join(str(p) for p in parts)))
-
-
-def text_of(message: dict) -> str:
-    """What the conversation shows for a message. Media waits for its download (next step)."""
-    kind = message.get('type')
-    if kind == 'text':
-        return (message.get('text') or {}).get('body') or ''
-    if kind == 'button':
-        return (message.get('button') or {}).get('text') or ''
-    if kind == 'interactive':
-        reply = message.get('interactive') or {}
-        chosen = reply.get('button_reply') or reply.get('list_reply') or {}
-        return chosen.get('title') or ''
-    if kind in MEDIA_LABEL:
-        data = message.get(kind) or {}
-        caption = (data.get('caption') or '').strip()
-        holder = f'[{MEDIA_LABEL[kind]}: consultar en el teléfono]'
-        return f'{holder}\n{caption}' if caption else holder
-    return '[Mensaje no textual: consultar en el teléfono]'
 
 
 def failures_of(payload: dict) -> list[tuple[str, int | None]]:
@@ -150,7 +130,11 @@ def events_of(payload: dict) -> list[dict]:
                 event = {'id': event_id('message', wamid), 'type': 'message', 'phone': f'+{sender}',
                          'external_id': wamid, 'from_me': False, 'at': stamp(message.get('timestamp')),
                          'body': text_of(message)}
+                if attachment := attachment_of(message):
+                    event['cloud_media'] = attachment
                 parent = (message.get('context') or {}).get('id')
+                if message.get('type') == 'reaction' and isinstance(message.get('reaction'), dict):
+                    parent = message['reaction'].get('message_id') or parent
                 if isinstance(parent, str) and 0 < len(parent) <= 128:
                     event['reply_to_external_id'] = parent
                 if names.get(sender):
@@ -194,7 +178,9 @@ def bsuid_events_of(payload: dict) -> list[dict]:
                 if message.get('from') or not wamid or not isinstance(ref, str) or not BSUID.match(ref):
                     continue
                 name = names.get(ref)
-                out.append({'ref': ref, 'message_id': str(wamid)[:128], 'text': text_of(message),
+                attachment = attachment_of(message)
+                out.append({'attachments': [attachment] if attachment else [],
+                            'ref': ref, 'message_id': str(wamid)[:128], 'text': text_of(message),
                             'at': datetime.fromisoformat(stamp(message.get('timestamp'))), 'from_me': False,
                             'name': name[:128] if isinstance(name, str) and name else None,
                             'sender_key': wanted})
@@ -343,7 +329,8 @@ async def receive(request: Request, session=Depends(get_session)):
     for event in events_of(payload):
         try:
             async with session.begin_nested():
-                await service.ingest(session, event, sender_key=settings.wa_cloud_phone_number_id)
+                await service.ingest(session, event, sender_key=settings.wa_cloud_phone_number_id,
+                                     cloud_media=event.pop('cloud_media', None))
             done += 1
         except service.MirrorEventError as exc:
             # A bad item must not make Meta resend the whole delivery for days: it is skipped.

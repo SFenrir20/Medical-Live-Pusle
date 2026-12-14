@@ -374,6 +374,15 @@ export function CrmPage() {
   const [tab, setTab] = useState<Tab>("automations");
   const [summary, setSummary] = useState<Summary | null>(null);
   const [overview, setOverview] = useState<Overview | null>(null);
+  // "Actualizar" reloads the numbers AND the open tab (its list is read again from the server).
+  const [revision, setRevision] = useState(0);
+  const [refreshing, setRefreshing] = useState(false);
+  const refresh = async () => {
+    setRefreshing(true);
+    setRevision((v) => v + 1);
+    await load();
+    setRefreshing(false);
+  };
 
   const load = useCallback(async () => {
     try {
@@ -429,11 +438,13 @@ export function CrmPage() {
           </div>
           <button
             type="button"
-            onClick={() => void load()}
+            onClick={() => void refresh()}
+            disabled={refreshing}
             aria-label="Actualizar"
+            title="Actualizar cifras y la pestaña abierta"
             className="grid size-10 place-items-center rounded-xl border border-line bg-white text-muted hover:text-primary"
           >
-            <RefreshCw size={16} />
+            <RefreshCw size={16} className={refreshing ? "animate-spin" : ""} />
           </button>
         </div>
 
@@ -491,7 +502,7 @@ export function CrmPage() {
           ))}
         </div>
 
-        <div className="mt-5">
+        <div className="mt-5" key={revision}>
           {tab === "contacts" && (
             <Contacts mayAssign={permissions.includes("contacts:assign_any")} />
           )}

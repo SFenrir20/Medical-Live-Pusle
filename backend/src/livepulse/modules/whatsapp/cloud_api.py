@@ -253,3 +253,43 @@ def fill(text: str, variables: list[str]) -> str:
     """The template body as the person receives it (for showing it in the conversation)."""
     return VARIABLE.sub(lambda m: variables[int(m.group(1)) - 1] if 0 < int(m.group(1)) <= len(variables)
                         else m.group(0), text)
+
+
+def accepts_media(allowed, mime: str) -> bool:
+    return mime in allowed if isinstance(allowed, set) else bool(allowed.fullmatch(mime))
+
+
+async def download_media(ref: str | None, limit: int, allowed: set[str] | re.Pattern) -> tuple[str, bytes] | None:
+    """Resolve a fresh signed link per attempt. Never forward the token to a redirect."""
+    creds = credentials()
+    if not creds or not ref or not re.fullmatch(r'[0-9]{1,64}', ref):
+        return None
+    headers = {'Authorization': f'Bearer {creds.token}'}
+    try:
+        async with httpx.AsyncClient(timeout=READ_TIMEOUT, follow_redirects=False) as client:
+            info = await client.get(url(ref), params={'phone_number_id': creds.number_id}, headers=headers)
+            if info.status_code != 200:
+                return None
+            meta = info.json()
+            if not isinstance(meta, dict) or not isinstance(meta.get('url'), str):
+                return None
+            link = httpx.URL(meta['url'])
+            if (link.scheme != 'https' or link.host != 'lookaside.fbsbx.com' or link.userinfo
+                    or link.port not in (None, 443) or int(meta.get('file_size') or 0) > limit):
+                return None
+            async with client.stream('GET', link, headers=headers) as response:
+                if response.status_code != 200 or int(response.headers.get('content-length') or 0) > limit:
+                    return None
+                mime = response.headers.get('content-type', '').split(';')[0].strip().lower()
+                if not accepts_media(allowed, mime):
+                    return None
+                data = bytearray()
+                async for chunk in response.aiter_bytes():
+                    if len(data) + len(chunk) > limit:
+                        return None
+                    data.extend(chunk)
+                if not data or (meta.get('file_size') and len(data) != int(meta['file_size'])):
+                    return None
+                return mime, bytes(data)
+    except (httpx.HTTPError, httpx.InvalidURL, ValueError, TypeError, OverflowError):
+        return None

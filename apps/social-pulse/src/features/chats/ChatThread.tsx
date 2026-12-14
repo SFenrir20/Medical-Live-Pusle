@@ -142,7 +142,7 @@ const MessageRow = memo(function MessageRow({
   const out = m.direction === "out";
   const holder = !m.media ? placeholderOf(m.body) : null;
   const caption = (
-    m.media ? (m.body === "[Imagen]" ? "" : m.body) : holder ? holder.caption : m.body
+    m.media ? (/^\[(Imagen|Audio|Video|Documento|Sticker)\]$/.test(m.body) ? "" : m.body) : holder ? holder.caption : m.body
   ).trim();
   const old = Date.now() - new Date(m.at).getTime() > PLACEHOLDER_AFTER_DAYS * 86400000;
   const social = channel !== "whatsapp";
@@ -215,7 +215,7 @@ const MessageRow = memo(function MessageRow({
               {gone
                 ? social
                   ? `${holder.label}: no se pudo copiar al CRM. Míralo en ${channel === "tiktok" ? "TikTok" : "Meta Business Suite"}.`
-                  : `${holder.label} no disponible en el CRM. Ábrelo en el teléfono.`
+                  : `${holder.label} no disponible en el CRM. Pide que lo reenvíen.`
                 : `Recuperando ${holder.label.toLowerCase()} de WhatsApp…`}
             </p>
           )}

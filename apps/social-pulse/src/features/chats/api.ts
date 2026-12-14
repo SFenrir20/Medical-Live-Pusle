@@ -179,6 +179,8 @@ export type TeamMember = { id: string; name: string; role: string };
 export type Notice = {
   id: number;
   kind: "lead" | "message";
+  /** Nobody has taken the chat yet (e.g. a reply to a broadcast). */
+  free?: boolean;
   conversation_id: number;
   channel: Channel;
   name: string | null;

@@ -2,8 +2,10 @@
 
 The browser asks "anything after message N?" every few seconds and rings for what comes back, so
 nothing is stored and nothing is pushed: the cursor is the id of the last message it has seen.
-  * work roles (agents, advisors): leads that are free or theirs, and messages of their own chats;
-  * roles that review everything: only the leads, so a manager is not flooded with every message."""
+  * everyone: leads, and messages of chats nobody has taken yet (for example replies to a broadcast,
+    which are not leads because the first message was ours);
+  * work roles (agents, advisors) also hear the messages of their own chats; roles that review
+    everything do not hear chats another advisor already has, so they are not flooded."""
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import aliased
@@ -45,11 +47,9 @@ async def notifications(after: int | None = Query(None, ge=0), who=Depends(reade
     items = []
     for message, conversation, advisor in reversed(rows):
         lead = first.get(message.conversation_id) == message.id
-        if team and not lead:
+        if not lead and advisor not in (me, None):
             continue
-        if not lead and advisor != me:
-            continue
-        items.append({'id': message.id, 'kind': 'lead' if lead else 'message',
+        items.append({'id': message.id, 'kind': 'lead' if lead else 'message', 'free': advisor is None,
                       'conversation_id': conversation.id, 'channel': 'whatsapp' if conversation.channel_id == wa.CHANNEL
                       else conversation.channel_id,
                       'name': conversation.contact_name, 'phone': conversation.phone,
