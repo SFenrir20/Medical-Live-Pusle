@@ -131,7 +131,7 @@ async def test_only_the_owner_edits_and_the_stage_of_a_live_contact_is_its_statu
     assert refused.status_code == 409 and 'Toma el contacto' in refused.json()['detail']
     await claim(client, chat)
     assert (await mine(client, chat, 'bea', stage='contacted')).status_code == 403   # not hers
-    assert (await mine(client, chat, 'jefa', tags=['x'])).status_code == 403          # review only
+    assert (await mine(client, chat, 'jefa', tags=['x'])).status_code == 409          # assigned to Ana
 
     done = await mine(client, chat, stage='qualified', result='agendo',
                       tags=['  Compra ', 'Del Live', 'compra', ''])
@@ -169,7 +169,7 @@ async def test_archive_unread_and_notes(world):
     note = (await client.get(f'{CRM}/conversations/{chat}', headers=auth('ana'))).json()['notes'][0]
     assert note['body'] == 'Prefiere hablar por la tarde' and note['author_name'] == 'Ana'
     assert (await client.post(f'{CRM}/conversations/{chat}/notes', headers=auth('jefa'),
-                              json={'body': 'x'})).status_code == 403
+                              json={'body': 'x'})).status_code == 409
     assert (await client.delete(f'{CRM}/notes/{note["id"]}', headers=auth('bea'))).status_code == 403
 
     await client.post(f'{WA}/conversations/{chat}/seen', headers=auth('ana'))
@@ -236,7 +236,7 @@ async def test_scheduled_messages_use_the_outbox_and_respect_ownership(world):
                               json=body)).status_code == 409                # not hers yet
     await claim(client, chat)
     assert (await client.post(f'{CRM}/conversations/{chat}/scheduled', headers=auth('jefa'),
-                              json=body)).status_code == 403
+                              json=body)).status_code == 409
     for bad in (NOW - timedelta(minutes=1), NOW + timedelta(days=45)):
         wrong = await client.post(f'{CRM}/conversations/{chat}/scheduled', headers=auth('ana'),
                                   json={**body, 'send_at': bad.isoformat()})

@@ -7,6 +7,7 @@ Who can do what (same rules as the rest of the CRM):
   * creating, renaming and archiving funnels and editing their stages is `crm:manage`;
   * the built-in funnel "Contactos" mirrors the contact's status: it can be used but not edited."""
 import re
+from datetime import timedelta
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -100,11 +101,17 @@ def stage_value(pipeline: Pipeline, stage: PipelineStage):
 
 
 ChannelFilter = Literal['all', 'whatsapp', 'messenger', 'instagram', 'tiktok']
+ActivityFilter = Literal['all', 'recent', 'waiting', 'unread']
 
 
-def cards_select(who, pipeline: Pipeline, q: str, mine: bool, channel: ChannelFilter = 'all'):
+def cards_select(who, pipeline: Pipeline, q: str, mine: bool, channel: ChannelFilter = 'all',
+                 activity: ActivityFilter = 'all'):
     """(conversation, contact, value, entered_at) of the cards this person may see."""
     base = in_scope(visible_conversations(who, include_incoming=True), 'mine' if mine else 'all', who['user_id'])
+    if activity == 'recent':
+        base = base.where(ChatConversation.last_inbound_at >= utcnow() - timedelta(hours=24))
+    elif activity in ('waiting', 'unread'):
+        base = in_scope(base, activity, who['user_id'])
     if channel != 'all':
         base = base.where(ChatConversation.channel_id == (WHATSAPP if channel == 'whatsapp' else channel))
     base = matching(base, q)
@@ -113,8 +120,9 @@ def cards_select(who, pipeline: Pipeline, q: str, mine: bool, channel: ChannelFi
     return base.outerjoin(PipelineCard, on) if is_default(pipeline) else base.join(PipelineCard, on)
 
 
-def ordered(query):
-    return query.order_by(ChatConversation.last_message_at.desc().nullslast(), ChatConversation.id.desc())
+def ordered(query, activity: ActivityFilter):
+    stamp = ChatConversation.last_inbound_at if activity == 'recent' else ChatConversation.last_message_at
+    return query.order_by(stamp.desc().nullslast(), ChatConversation.id.desc())
 
 
 async def card_items(session, rows, who) -> list[dict]:
@@ -306,18 +314,19 @@ async def save_stages(pipeline_id: int, body: StagesIn, who=Depends(manager),
 
 @router.get('/{pipeline_id}/board')
 async def board(pipeline_id: int, q: str = Query('', max_length=100), mine: bool = False,
-                messenger_only: bool = False, channel: ChannelFilter = 'all', who=Depends(reader), session=Depends(get_session)):
+                messenger_only: bool = False, channel: ChannelFilter = 'all', activity: ActivityFilter = 'all',
+                who=Depends(reader), session=Depends(get_session)):
     pipeline = await load(session, pipeline_id, who)
     stages = await funnels.stages_of(session, pipeline.id)
     key = stage_key(pipeline)
-    base = cards_select(who, pipeline, q, mine, 'messenger' if messenger_only else channel)
+    base = cards_select(who, pipeline, q, mine, 'messenger' if messenger_only else channel, activity)
     totals = {k: (n, int(v or 0)) for k, n, v in (await session.execute(
         base.with_only_columns(key, func.count(), func.coalesce(func.sum(PipelineCard.value_cents), 0),
                                maintain_column_froms=True).group_by(key))).all()}
     columns = []
     for stage in stages:
         wanted = stage_value(pipeline, stage)
-        rows = (await session.execute(ordered(base.where(key == wanted)).limit(PAGE + 1))).all()
+        rows = (await session.execute(ordered(base.where(key == wanted), activity).limit(PAGE + 1))).all()
         count, value = totals.get(wanted, (0, 0))
         columns.append({**stage_item(stage), 'count': count, 'value_cents': value,
                         'cards': await card_items(session, rows[:PAGE], who),
@@ -331,13 +340,15 @@ async def board(pipeline_id: int, q: str = Query('', max_length=100), mine: bool
 @router.get('/{pipeline_id}/stages/{stage_id}/cards')
 async def more_cards(pipeline_id: int, stage_id: int, offset: int = Query(0, ge=0),
                      q: str = Query('', max_length=100), mine: bool = False,
-                     messenger_only: bool = False, channel: ChannelFilter = 'all', who=Depends(reader), session=Depends(get_session)):
+                     messenger_only: bool = False, channel: ChannelFilter = 'all', activity: ActivityFilter = 'all',
+                     who=Depends(reader), session=Depends(get_session)):
     pipeline = await load(session, pipeline_id, who)
     stage = await session.get(PipelineStage, stage_id)
     if stage is None or stage.pipeline_id != pipeline.id:
         raise HTTPException(404, 'Etapa no encontrada.')
-    rows = (await session.execute(ordered(cards_select(who, pipeline, q, mine, 'messenger' if messenger_only else channel).where(
-        stage_key(pipeline) == stage_value(pipeline, stage))).offset(offset).limit(PAGE + 1))).all()
+    base = cards_select(who, pipeline, q, mine, 'messenger' if messenger_only else channel, activity)
+    query = ordered(base.where(stage_key(pipeline) == stage_value(pipeline, stage)), activity)
+    rows = (await session.execute(query.offset(offset).limit(PAGE + 1))).all()
     return {'cards': await card_items(session, rows[:PAGE], who), 'has_more': len(rows) > PAGE}
 
 

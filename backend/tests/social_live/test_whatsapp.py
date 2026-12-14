@@ -30,7 +30,7 @@ def auth(user='ana'):
 @pytest.fixture
 def people(monkeypatch):
     monkeypatch.setattr(clerk, 'clerk_configured', lambda: True)
-    roles = {'ana': 'agente_ventas', 'bea': 'agente_ventas', 'jefa': 'jefe_marketing', 'sup': 'supervisor'}
+    roles = {'ana': 'agente_ventas', 'bea': 'agente_ventas', 'jefa': 'jefe_marketing', 'ger': 'gerente', 'sup': 'supervisor'}
 
     def verify(token):
         if token not in roles:
@@ -134,12 +134,28 @@ async def test_history_requests_require_access_and_use_latest_provider_message(e
     monkeypatch.setattr(gateway, 'call', gateway_call)
     url = f'{BASE}/conversations/{cid}/history'
     assert (await client.post(url, headers=auth('bea'), json={})).status_code == 403
-    assert (await client.post(url, headers=auth('jefa'), json={})).status_code == 403
+    assert (await client.post(url, headers=auth('ger'), json={})).status_code == 403
     assert calls == []
     result = await client.post(url, headers=auth(), json={'restart': True})
     assert result.status_code == 202, result.text
     assert calls == [('/history', {'phone': PHONE, 'external_id': 'new', 'from_me': False,
                                   'at': int((T0 + timedelta(days=1)).timestamp()), 'restart': True})]
+
+
+async def test_marketing_head_claims_and_replies_without_reassignment(env, people):
+    client, factory = env
+    await ingest(factory, event())
+    cid = await open_chat(client, 'jefa')
+    url = f'{BASE}/conversations/{cid}'
+    headers = auth('jefa')
+    payload = {'request_id': str(uuid4()), 'text': 'Hola, ¿en qué te ayudo?'}
+    assert (await client.post(url + '/claim', headers=auth('ger'))).status_code == 403
+    assert (await client.post(url + '/messages', headers=headers, json=payload)).status_code == 409
+    assert (await client.post(url + '/claim', headers=headers)).status_code == 200
+    result = await client.post(url + '/messages', headers=headers, json=payload)
+    assert result.status_code == 202 and result.json()['status'] == 'queued'
+    result = await client.patch(f'/api/crm/conversations/{cid}', headers=headers, json={'stage': 'contacted'})
+    assert result.status_code == 200 and result.json()['is_mine']
 
 
 async def test_claim_permissions_and_idempotent_outbox(env, people):
@@ -152,7 +168,7 @@ async def test_claim_permissions_and_idempotent_outbox(env, people):
     assert (await client.post(url + '/claim', headers=auth('bea'))).status_code == 403
     assert (await client.get(url, headers=auth('bea'))).status_code == 403
     assert (await client.get(url, headers=auth('jefa'))).status_code == 200
-    assert (await client.post(url + '/messages', headers=auth('jefa'), json=payload)).status_code == 403
+    assert (await client.post(url + '/messages', headers=auth('jefa'), json=payload)).status_code == 409
     assert (await client.get(url, headers=auth('read-secret'))).status_code == 403
     a = await queue(client, conversation, payload['request_id'])
     b = await queue(client, conversation, payload['request_id'])

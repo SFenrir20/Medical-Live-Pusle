@@ -21,7 +21,7 @@ API, MKT = '/api/social-live', '/api/marketing/tiktok'
 
 # What Clerk's Public metadata would say for each test person (boss = ADMIN_USER_IDS).
 CLERK_ROLES = {'ana': 'agente_ventas', 'bea': 'agente_ventas', 'sup': 'supervisor',
-               'mk': 'jefe_marketing', 'jefa': 'jefe_marketing'}
+               'mk': 'gerente', 'jefa': 'jefe_marketing'}
 
 
 def person(name):
@@ -164,6 +164,7 @@ async def test_sales_agent_works_leads_through_the_api(env, people):
     # The capture token never reaches the work queue; people with the role do.
     assert (await client.get('/api/inbox', headers=INGEST)).status_code == 403
     assert (await client.get('/api/inbox', headers=person('mk'))).status_code == 403
+    assert (await client.get('/api/inbox', headers=person('jefa'))).status_code == 200
     inbox = (await client.get('/api/inbox', headers=person('ana'))).json()
     kinds = sorted(i['kind'] for i in inbox['items'])
     assert kinds == ['comment', 'lead']

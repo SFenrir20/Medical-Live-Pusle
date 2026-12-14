@@ -209,6 +209,32 @@ async def test_a_live_contact_moves_with_its_own_status(world):
         assert (await s.scalar(select(PhoneRegistry.status).where(PhoneRegistry.phone == LIVE_PHONE))) == 'qualified'
 
 
+async def test_activity_filters_use_inbound_time_and_keep_scope_on_more_cards(world):
+    client, factory = world
+    async with factory() as s, s.begin():
+        for phone, minutes, outgoing in [(CHAT_PHONE, 30, False), (LIVE_PHONE, 10, False),
+                                         (CHAT_PHONE, 1, True), ('+51900000002', 1500, False),
+                                         ('+51900000003', 2, True)]:
+            await wa.ingest(s, {'id': str(uuid4()), 'type': 'message', 'phone': phone,
+                                'external_id': str(uuid4()), 'from_me': outgoing,
+                                'at': (NOW - timedelta(minutes=minutes)).isoformat(), 'body': 'Hola'})
+    pid, board = await default_funnel(client, 'jefa')
+    stage = column(board, 'Nuevo')['id']
+    url = f'{PIPES}/{pid}'
+    headers = auth('jefa')
+    recent = (await client.get(url + '/board?activity=recent', headers=headers)).json()
+    assert recent['total'] == 2
+    cards = column(recent, 'Nuevo')['cards']
+    assert [c['phone'] for c in cards] == [LIVE_PHONE, CHAT_PHONE]
+    more = await client.get(f'{url}/stages/{stage}/cards?activity=recent&offset=1', headers=headers)
+    assert [c['phone'] for c in more.json()['cards']] == [CHAT_PHONE]
+    await claim(client, cards[0]['id'], 'jefa')
+    for query, total in [('waiting', 2), ('recent&mine=true', 1), ('recent&channel=instagram', 0),
+                         ('unread&mine=true', 1)]:
+        result = await client.get(f'{url}/board?activity={query}', headers=headers)
+        assert result.json()['total'] == total, query
+
+
 async def test_only_who_owns_the_conversation_may_move_it(world):
     client, _ = world
     chat = await open_chat(client, CHAT_PHONE)
@@ -220,7 +246,7 @@ async def test_only_who_owns_the_conversation_may_move_it(world):
     assert (await client.put(f'{PIPES}/{pipe}/cards/{chat}', headers=auth('bea'),
                              json={'stage_id': target})).status_code in (403, 404)
     assert (await client.put(f'{PIPES}/{pipe}/cards/{chat}', headers=auth('jefa'),
-                             json={'stage_id': target})).status_code == 403   # reviewers only look
+                             json={'stage_id': target})).status_code == 409   # assigned to Ana
     assert (await client.put(f'{PIPES}/{pipe}/cards/{chat}', headers=auth('sup'),
                              json={'stage_id': target})).status_code == 200
 

@@ -54,8 +54,18 @@ function merge(old: Board | null, fresh: Board, expanded: Set<number>): Board {
   const stages = fresh.stages.map((column) => {
     const before = old.stages.find((c) => c.id === column.id);
     if (!before) return column;
-    if (expanded.has(column.id))
-      return { ...column, cards: before.cards, has_more: before.has_more };
+    if (
+      expanded.has(column.id) &&
+      column.has_more &&
+      column.count === before.count &&
+      column.cards.every((card, i) => card.id === before.cards[i]?.id)
+    ) {
+      return {
+        ...column,
+        cards: [...column.cards, ...before.cards.slice(column.cards.length)],
+        has_more: before.has_more,
+      };
+    }
     const known = new Map(before.cards.map((c) => [c.id, c]));
     const cards = column.cards.map((c) =>
       known.get(c.id) && same(known.get(c.id), c) ? known.get(c.id)! : c,
@@ -126,7 +136,7 @@ export function PipelinesPage() {
   const [search, setSearch] = useState("");
   const [q, setQ] = useState("");
   const [channel, setChannel] = useState("all");
-  const channelFilter = useRef("all");
+  const [activity, setActivity] = useState("all");
   const [mine, setMine] = useState(false);
   const [error, setError] = useState("");
   const [picker, setPicker] = useState(false);
@@ -135,6 +145,9 @@ export function PipelinesPage() {
   const [over, setOver] = useState<number | null>(null);
   const [loadingMore, setLoadingMore] = useState<number | null>(null);
   const [chat, setChat] = useState<{ id: number; item: ConversationItem | null } | null>(null);
+  const filterKey = JSON.stringify([q, mine, channel, activity]);
+  const activeFilters = useRef(filterKey);
+  activeFilters.current = filterKey;
   const expanded = useRef(new Set<number>());
   const currentRef = useRef(current);
   currentRef.current = current;
@@ -178,8 +191,8 @@ export function PipelinesPage() {
     const id = currentRef.current;
     if (!id) return;
     try {
-      const fresh = await funnelApi.board(id, q, mine, channel);
-      if (channelFilter.current !== channel) return;
+      const fresh = await funnelApi.board(id, q, mine, channel, activity);
+      if (activeFilters.current !== filterKey) return;
       if (currentRef.current === id) setBoard((old) => merge(old, fresh, expanded.current));
     } catch (e) {
       const code = (e as { response?: { status?: number } }).response?.status;
@@ -191,7 +204,7 @@ export function PipelinesPage() {
       }
       throw e;
     }
-  }, [q, mine, channel, loadFunnels]);
+  }, [q, mine, channel, activity, filterKey, loadFunnels]);
 
   useEffect(() => {
     if (!mayRead || !current) return;
@@ -262,8 +275,8 @@ export function PipelinesPage() {
     if (!current) return;
     setLoadingMore(column.id);
     try {
-      const page = await funnelApi.moreCards(current, column.id, column.cards.length, q, mine, channel);
-      if (channelFilter.current !== channel || currentRef.current !== current) return;
+      const page = await funnelApi.moreCards(current, column.id, column.cards.length, q, mine, channel, activity);
+      if (activeFilters.current !== filterKey || currentRef.current !== current) return;
       expanded.current.add(column.id);
       setBoard((b) =>
         b
@@ -393,9 +406,23 @@ export function PipelinesPage() {
           </span>
         )}
         <div className="ml-auto flex flex-wrap items-center gap-2">
+          <select
+            aria-label="Filtrar por actividad"
+            value={activity}
+            onChange={(event) => {
+              expanded.current.clear();
+              setBoard(null);
+              setActivity(event.target.value);
+            }}
+            className={`rounded-xl border px-3 py-2 text-xs font-bold ${activity === "all" ? "border-line bg-white" : "border-primary bg-primary-soft text-primary"}`}
+          >
+            <option value="all">Toda la actividad</option>
+            <option value="recent">Escribieron en las últimas 24 h</option>
+            <option value="waiting">Sin responder</option>
+            <option value="unread">No leídos</option>
+          </select>
           <select aria-label="Filtrar por canal" value={channel}
             onChange={(event) => {
-              channelFilter.current = event.target.value;
               expanded.current.clear();
               setBoard(null);
               setChannel(event.target.value);
@@ -514,7 +541,7 @@ export function PipelinesPage() {
                 ))}
                 {!column.cards.length && (
                   <p className="rounded-xl border border-dashed border-slate-300 p-4 text-center text-xs text-muted">
-                    {q || mine || channel !== "all" ? "Nada coincide con el filtro." : "Sin chats. Arrastra uno aquí."}
+                    {q || mine || channel !== "all" || activity !== "all" ? "Nada coincide con el filtro." : "Sin chats. Arrastra uno aquí."}
                   </p>
                 )}
                 {column.has_more && (
