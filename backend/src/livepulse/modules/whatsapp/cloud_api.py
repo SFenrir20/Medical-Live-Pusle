@@ -255,7 +255,11 @@ def fill(text: str, variables: list[str]) -> str:
                         else m.group(0), text)
 
 
-async def download_image(ref: str | None, limit: int) -> tuple[str, bytes] | None:
+def accepts_media(allowed, mime: str) -> bool:
+    return mime in allowed if isinstance(allowed, set) else bool(allowed.fullmatch(mime))
+
+
+async def download_media(ref: str | None, limit: int, allowed: set[str] | re.Pattern) -> tuple[str, bytes] | None:
     """Resolve a fresh signed link per attempt. Never forward the token to a redirect."""
     creds = credentials()
     if not creds or not ref or not re.fullmatch(r'[0-9]{1,64}', ref):
@@ -277,7 +281,7 @@ async def download_image(ref: str | None, limit: int) -> tuple[str, bytes] | Non
                 if response.status_code != 200 or int(response.headers.get('content-length') or 0) > limit:
                     return None
                 mime = response.headers.get('content-type', '').split(';')[0].strip().lower()
-                if mime not in ('image/jpeg', 'image/png', 'image/webp'):
+                if not accepts_media(allowed, mime):
                     return None
                 data = bytearray()
                 async for chunk in response.aiter_bytes():

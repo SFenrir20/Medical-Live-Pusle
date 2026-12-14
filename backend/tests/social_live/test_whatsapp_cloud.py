@@ -11,6 +11,7 @@ from sqlalchemy import select
 
 from livepulse.modules.chat.models import ChatMessage
 from livepulse.modules.whatsapp import cloud_api
+from livepulse.modules.whatsapp.cloud_content import text_of
 from livepulse.modules.whatsapp.models import MirrorReceipt
 from livepulse.shared import auth as clerk
 from livepulse.shared.config import settings
@@ -112,7 +113,7 @@ async def test_a_signed_message_becomes_a_conversation_and_a_replay_changes_noth
     assert item['last']['body'] == 'Hola, quisiera una cita' and item['waiting'] is True
 
 
-async def test_media_and_other_types_arrive_as_the_placeholders_the_inbox_understands(env, cloud):
+async def test_invalid_media_references_and_empty_location_have_clear_fallbacks(env, cloud):
     client, factory = env
     messages = [
         {'from': '51987654321', 'id': 'wamid.IMG', 'timestamp': '1800000001', 'type': 'image',
@@ -127,10 +128,10 @@ async def test_media_and_other_types_arrive_as_the_placeholders_the_inbox_unders
     assert (await post(client, delivery(messages=messages))).json() == {'received': 4}
     async with factory() as s:
         bodies = {m.external_id: m.body for m in (await s.scalars(select(ChatMessage))).all()}
-    assert bodies['wamid.IMG'] == '[Imagen: consultar en el teléfono]\nmi receta'
-    assert bodies['wamid.AUD'] == '[Audio: consultar en el teléfono]'
+    assert bodies['wamid.IMG'] == 'Imagen sin archivo disponible. Solicita que lo reenvíen.\nmi receta'
+    assert bodies['wamid.AUD'] == 'Audio sin archivo disponible. Solicita que lo reenvíen.'
     assert bodies['wamid.BTN'] == 'Sí, confirmo'
-    assert bodies['wamid.LOC'].startswith('[Mensaje no textual')
+    assert bodies['wamid.LOC'].startswith('Ubicación compartida')
 
 
 async def test_delivery_statuses_are_recorded_even_before_the_message_is_known(env, cloud):
@@ -299,5 +300,65 @@ async def test_cloud_image_rejects_untrusted_link_and_oversize(cloud, monkeypatc
         return httpx.Response(200, content=b'12345', headers={'content-type': 'image/jpeg'})
 
     monkeypatch.setattr(httpx, 'AsyncClient', lambda **kw: original(transport=httpx.MockTransport(respond), **kw))
-    assert await cloud_api.download_image('1', 10) is None
-    assert await cloud_api.download_image('2', 4) is None
+    assert await cloud_api.download_media('1', 10, {'image/jpeg'}) is None
+    assert await cloud_api.download_media('2', 4, {'image/jpeg'}) is None
+
+
+async def test_cloud_files_reach_the_thread_and_download_with_their_own_rules(env, cloud, monkeypatch):
+    client, _ = env
+    files = [('audio', 'voice', 'audio/ogg'), ('audio', 'audio', 'audio/aac'),
+             ('video', 'video', 'video/mp4'), ('sticker', 'sticker', 'image/webp'),
+             ('document', 'document', 'application/pdf')]
+    messages = [{'from': '51987654321', 'id': f'wamid.{i}', 'timestamp': str(1800000000 + i),
+                 'type': kind, kind: {'id': str(i + 100), 'voice': display == 'voice',
+                                     'filename': 'cita.pdf'}} for i, (kind, display, _) in enumerate(files)]
+    assert (await post(client, delivery(messages=messages))).json()['received'] == len(files)
+    headers = {'Authorization': 'Bearer sup'}
+    url = '/api/whatsapp/conversations'
+    async with env[1]() as session:
+        cid = await session.scalar(select(ChatMessage.conversation_id))
+    thread = (await client.get(f'{url}/{cid}', headers=headers)).json()['messages']
+
+    async def fetch(ref, limit, allowed):
+        mime = files[int(ref) - 100][2]
+        assert cloud_api.accepts_media(allowed, mime)
+        return mime, b'file'
+
+    monkeypatch.setattr(cloud_api, 'download_media', fetch)
+    assert [m['media']['kind'] for m in thread] == [x[1] for x in files]
+    for msg in thread:
+        path = f"/api/whatsapp/messages/{msg['id']}"
+        assert (await client.get(path + '/image', headers=headers)).status_code == 404
+        for _ in range(2):
+            result = await client.get(path + '/media', headers=headers)
+            assert result.content == b'file'
+        if msg['media']['kind'] == 'document':
+            assert msg['media']['name'] == 'cita.pdf'
+            assert result.headers['content-disposition'].startswith('attachment')
+
+
+def test_cloud_content_instead_of_phone_placeholders():
+    assert 'Lima' in text_of({'type': 'location', 'location': {'name': 'Lima', 'latitude': -12, 'longitude': -77}})
+    assert '123' in text_of({'type': 'contacts', 'contacts': [{'phones': [{'phone': '123'}]}]})
+    assert '👍' in text_of({'type': 'reaction', 'reaction': {'emoji': '👍'}})
+    assert 'Retiró' in text_of({'type': 'reaction', 'reaction': {'emoji': ''}})
+    assert 'Producto' in text_of({'type': 'order', 'order': {'product_items': [{'quantity': 2}]}})
+    assert '131051' in text_of({'type': 'unsupported', 'errors': [{'code': 131051}]})
+    assert 'future_type' in text_of({'type': 'future_type'})
+    flow = text_of({'type': 'interactive', 'interactive': {'nfm_reply': {
+        'response_json': '{"sede":"Ate","flow_token":"private"}'}}})
+    assert 'Ate' in flow and 'private' not in flow
+
+
+async def test_cloud_reaction_references_original_and_legacy_placeholder_needs_no_phone(env, cloud):
+    client, factory = env
+    messages = [text(body='Hola'), {'type': 'reaction', 'from': '51987654321', 'id': 'wamid.react',
+                                    'timestamp': '1800000001', 'reaction': {'message_id': 'wamid.AAA', 'emoji': '👍'}},
+                text('wamid.old', '[Mensaje no textual: consultar en el teléfono]', 1800000002)]
+    assert (await post(client, delivery(messages=messages))).json()['received'] == 3
+    async with factory() as session:
+        cid = await session.scalar(select(ChatMessage.conversation_id))
+    result = await client.get(f'/api/whatsapp/conversations/{cid}', headers={'Authorization': 'Bearer sup'})
+    _, reaction, old = result.json()['messages']
+    assert reaction['quoted_body'] == 'Hola' and '👍' in reaction['body']
+    assert 'reenvíen' in old['body'] and 'teléfono' not in old['body']
