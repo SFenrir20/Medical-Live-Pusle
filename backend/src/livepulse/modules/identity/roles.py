@@ -15,7 +15,7 @@ ROLES = ROLE_CODES
 ALERTS = {'alerts:read', 'alerts:review', 'contacts:export'}
 # Ranking of fans (who comments, gives gifts, stays): the managers only, never agents.
 # Automation tools (flows, AI agent, broadcasts): the managers can LOOK (no phones, no chats);
-# Supervisors and admins can create, enable and send.
+# Supervisors and admins manage automations. Marketing heads can also manage broadcasts.
 MARKETING = {'screen:marketing', 'read', 'export', 'audience:read', 'automation:read', 'wa:templates_manage', *ALERTS}
 # Attention workflow (validated server-side; none of these can write events):
 CONTACT_WORK = {'contacts:read', 'contacts:claim', 'contacts:update'}
@@ -30,7 +30,7 @@ PERMISSIONS: dict[str, set[str]] = {
     # Advisors of a branch: take over the patients the appointments centre booked for their branch.
     'asesor': {'screen:agent', *CONTACT_WORK, *WA_WORK},
     'gerente': {*MARKETING, *WA_REVIEW, 'pipelines:access_manage'},
-    'jefe_marketing': {*MARKETING, *WA_REVIEW, 'pipelines:access_manage'},
+    'jefe_marketing': {*MARKETING, *WA_REVIEW, 'pipelines:access_manage', 'broadcasts:manage'},
     'supervisor': SUPERVISION,
     'admin': SUPERVISION,
 

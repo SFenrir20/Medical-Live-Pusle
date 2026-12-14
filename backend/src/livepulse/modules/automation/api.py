@@ -1,10 +1,8 @@
 """Admin API of the automation tools: channels and their safety policy, flows, the AI agent and
 broadcasts.
 
-`automation:manage` (admin only) creates, edits, enables and sends. `automation:read` (supervisor,
-marketing head, manager) only looks: flows, AI settings without the key, and broadcast counts.
-Phones and conversations are never in a read-only response. Every change by an admin is written
-to automation_audit."""
+Automation managers control flows, AI and broadcasts. The broadcasts:manage permission
+also allows campaign operations independently. Changes are recorded in automation_audit."""
 import re
 from datetime import datetime
 from typing import Literal
@@ -40,6 +38,7 @@ from .models import (
 router = APIRouter(prefix='/api/automation', tags=['automation'])
 reader = require_scope('automation:read', 'automation:manage')
 manager = require_scope('automation:manage')
+broadcast_manager = require_scope('automation:manage', 'broadcasts:manage')
 SLUG = re.compile(r'^[a-z0-9_-]{2,32}$')
 
 
@@ -642,7 +641,7 @@ async def list_broadcasts(who=Depends(reader), session=Depends(get_session)):
 
 
 @router.post('/broadcasts/preview')
-async def preview_broadcast(body: AudienceIn, who=Depends(manager), session=Depends(get_session)):
+async def preview_broadcast(body: AudienceIn, who=Depends(broadcast_manager), session=Depends(get_session)):
     try:
         again = (body.template_name, body.template_language) if body.template_name and body.template_language else None
         return await broadcasts.preview(session, body.audience, template=again)
@@ -651,7 +650,7 @@ async def preview_broadcast(body: AudienceIn, who=Depends(manager), session=Depe
 
 
 @router.post('/broadcasts', status_code=201)
-async def create_broadcast(body: BroadcastIn, who=Depends(manager),
+async def create_broadcast(body: BroadcastIn, who=Depends(broadcast_manager),
                            session=Depends(get_session)):
     try:
         broadcast = await broadcasts.create(session, who['user_id'], body.name, body.channel_id,
@@ -693,7 +692,7 @@ class TestSendIn(BaseModel):
 
 
 @router.post('/broadcasts/{broadcast_id}/test')
-async def test_broadcast(broadcast_id: int, body: TestSendIn, who=Depends(manager),
+async def test_broadcast(broadcast_id: int, body: TestSendIn, who=Depends(broadcast_manager),
                          session=Depends(get_session)):
     broadcast = await _get(session, Broadcast, broadcast_id, 'Difusión')
     try:
@@ -714,7 +713,7 @@ class StartIn(BaseModel):
 
 
 @router.post('/broadcasts/{broadcast_id}/start')
-async def start_broadcast(broadcast_id: int, body: StartIn, who=Depends(manager),
+async def start_broadcast(broadcast_id: int, body: StartIn, who=Depends(broadcast_manager),
                           session=Depends(get_session)):
     broadcast = await _get(session, Broadcast, broadcast_id, 'Difusión')
     try:
@@ -729,7 +728,7 @@ async def start_broadcast(broadcast_id: int, body: StartIn, who=Depends(manager)
 
 @router.post('/broadcasts/{broadcast_id}/{action}')
 async def broadcast_action(broadcast_id: int, action: Literal['pause', 'resume', 'cancel'],
-                           who=Depends(manager), session=Depends(get_session)):
+                           who=Depends(broadcast_manager), session=Depends(get_session)):
     broadcast = await _get(session, Broadcast, broadcast_id, 'Difusión')
     try:
         await broadcasts.set_state(session, broadcast, action)

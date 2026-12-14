@@ -345,3 +345,13 @@ async def test_the_downloader_checks_every_redirect_the_type_and_the_size(monkey
     assert 'http://169.254.169.254/latest' not in seen
     assert await dm_media.download('https://lookaside.fbsbx.com/html', 'image') is None
     assert await dm_media.download('https://lookaside.fbsbx.com/big', 'image') is None
+
+
+async def test_an_instagram_delivery_for_another_account_says_so_in_the_log(env, meta, monkeypatch, caplog):
+    client, _ = env
+    monkeypatch.setattr(settings, 'meta_instagram_account_id', '17840000000000001')
+    with caplog.at_level('INFO', logger='livepulse'):
+        assert (await send(client, 'instagram', inbound())).json() == {'received': 0}
+    lines = [r.getMessage() for r in caplog.records if 'delivery' in r.getMessage()]
+    assert lines == ['instagram delivery not stored (entries=1 other_account=1 messaging=0 changes=0 stored=0)']
+    assert not any(PERSON in r.getMessage() or PAGE in r.getMessage() for r in caplog.records)
