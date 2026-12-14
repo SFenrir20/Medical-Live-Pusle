@@ -33,7 +33,7 @@ API, MKT = '/api/social-live', '/api/marketing/tiktok'
 
 # What Clerk's Public metadata would say for each test person (boss = ADMIN_USER_IDS).
 CLERK_ROLES = {'ana': 'agente_ventas', 'bea': 'agente_ventas', 'sup': 'supervisor',
-               'mk': 'jefe_marketing', 'jefa': 'jefe_marketing'}
+               'mk': 'jefe_marketing', 'ger': 'gerente'}
 
 
 def person(name):
@@ -284,8 +284,8 @@ async def test_contact_workflow_is_persisted_audited_and_race_safe(env, people):
     contact = await phone(client, 'L', '987654321', datetime.now(timezone.utc) - timedelta(hours=1))
     cid = contact['id']
 
-    # Authorization: marketing and service tokens cannot work contacts; agents can.
-    assert (await client.patch(f'/api/leads/{cid}', headers=person('mk'),
+    # Managers and service tokens cannot claim contacts.
+    assert (await client.patch(f'/api/leads/{cid}', headers=person('ger'),
                                json={'action': 'claim'})).status_code == 403
     assert (await client.patch(f'/api/leads/{cid}', headers=INGEST,
                                json={'action': 'claim'})).status_code == 403
@@ -334,6 +334,15 @@ async def test_contact_workflow_is_persisted_audited_and_race_safe(env, people):
     assert [(i['actor'], i['action']) for i in log if i['action'] != 'captured'] == [
         ('ana', 'claim'), ('ana', 'status'), ('ana', 'status'), ('ana', 'status')]
     assert (await client.get(f'/api/leads/{cid}/history', headers=person('ana'))).status_code == 403
+
+    # Marketing heads can claim a free contact but cannot take Ana's.
+    taken = await client.patch(f'/api/leads/{cid}', headers=person('mk'),
+                               json={'action': 'claim', 'expect_unassigned': True})
+    assert taken.status_code == 409
+    free = await phone(client, 'L', '976543210', datetime.now(timezone.utc))
+    claimed = await client.patch(f"/api/leads/{free['id']}", headers=person('mk'),
+                                 json={'action': 'claim', 'expect_unassigned': True})
+    assert claimed.status_code == 200 and claimed.json()['isMine']
 
 
 # ---------- export of the selected live ----------

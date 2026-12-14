@@ -171,12 +171,13 @@ async def test_the_bell_gives_each_role_only_its_own_notifications(world):
             reminders['mine_over_second']) == (2, 2, 1)
     assert reminders['first_minutes'] == 10 and reminders['second_minutes'] == 20
     assert agent['count'] == 2
-    for who in ('jefa', 'gus'):
-        manager = (await client.get('/api/notifications', headers=person(who))).json()
-        assert manager['agent'] is None and manager['alerts'] == {'open': 1, 'complaints_open': 0}
-        assert manager['count'] == 1
-    both = (await client.get('/api/notifications', headers=person('sup'))).json()
-    assert both['alerts']['open'] == 1 and both['agent'] is not None
+    manager = (await client.get('/api/notifications', headers=person('gus'))).json()
+    assert manager['agent'] is None and manager['alerts'] == {'open': 1, 'complaints_open': 0}
+    assert manager['count'] == 1
+    for who in ('jefa', 'sup'):
+        both = (await client.get('/api/notifications', headers=person(who))).json()
+        assert both['alerts'] == manager['alerts']
+        assert both['agent']['mine_pending'] == 0 and both['count'] == 1
     assert (await client.get('/api/notifications', headers=READ)).status_code == 403
 
 
