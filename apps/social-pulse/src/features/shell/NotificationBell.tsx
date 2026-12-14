@@ -105,6 +105,11 @@ export function NotificationBell() {
                           <UserPlus size={11} /> Nuevo lead
                         </span>
                       )}
+                      {n.kind === "message" && n.free && (
+                        <span className="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                          Sin asignar
+                        </span>
+                      )}
                     </span>
                     <span className="block truncate text-xs text-muted">
                       {CHANNEL_LABEL[n.channel]} · {n.last ? previewOf(n.last).text : "Mensaje nuevo"}

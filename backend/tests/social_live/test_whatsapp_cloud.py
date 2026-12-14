@@ -4,11 +4,13 @@ import hashlib
 import hmac
 import json
 
+import httpx
 import pytest
 from fastapi import HTTPException
 from sqlalchemy import select
 
 from livepulse.modules.chat.models import ChatMessage
+from livepulse.modules.whatsapp import cloud_api
 from livepulse.modules.whatsapp.models import MirrorReceipt
 from livepulse.shared import auth as clerk
 from livepulse.shared.config import settings
@@ -243,3 +245,59 @@ async def test_a_message_with_no_phone_and_no_user_id_is_not_stored_and_says_whi
     lines = [r.getMessage() for r in caplog.records]
     assert any('without phone' in line and 'from_something_new' in line for line in lines)
     assert not any('XX-secret-value' in line or 'Hola' in line for line in lines)
+
+
+async def test_cloud_photo_download_retries_caches_and_checks_line(env, cloud, monkeypatch):
+    client, factory = env
+    monkeypatch.setattr(settings, 'wa_cloud_token', 'test-only')
+    photo = {'from': '51987654321', 'id': 'wamid.photo', 'timestamp': '1800000001',
+             'type': 'image', 'image': {'id': '123456', 'caption': 'Hola'}}
+    for _ in range(2):
+        assert (await post(client, delivery(messages=[photo]))).status_code == 200
+    async with factory() as s:
+        message = (await s.scalars(select(ChatMessage))).one()
+        assert message.media_kind == 'image' and message.body == 'Hola'
+        path = f'/api/whatsapp/messages/{message.id}/media'
+        thread = f'/api/whatsapp/conversations/{message.conversation_id}'
+    headers = {'Authorization': 'Bearer sup'}
+    item = (await client.get(thread, headers=headers)).json()['messages'][0]
+    assert item['media']['kind'] == 'image' and not item['media_unavailable']
+    requests = []
+    data = b'\xff\xd8\xff\xe0test\xff\xd9'
+
+    def respond(request):
+        assert request.headers['authorization'] == 'Bearer test-only'
+        requests.append(request.url.host)
+        if request.url.host == 'graph.facebook.com':
+            assert request.url.path.endswith('/123456') and request.url.params['phone_number_id'] == NUMBER
+            return httpx.Response(200, json={'url': 'https://lookaside.fbsbx.com/photo'})
+        assert request.url.host == 'lookaside.fbsbx.com'
+        if len(requests) == 2:
+            return httpx.Response(403)
+        return httpx.Response(200, content=data, headers={'content-type': 'image/jpeg'})
+
+    original = httpx.AsyncClient
+    monkeypatch.setattr(httpx, 'AsyncClient', lambda **kw: original(transport=httpx.MockTransport(respond), **kw))
+    assert (await client.get(path, headers=headers)).status_code == 503
+    for _ in range(2):
+        result = await client.get(path, headers=headers)
+        assert result.content == data and result.headers['content-type'] == 'image/jpeg'
+    assert len(requests) == 4
+    monkeypatch.setattr(settings, 'wa_cloud_phone_number_id', '9999')
+    assert (await client.get(path, headers=headers)).status_code == 404
+
+
+async def test_cloud_image_rejects_untrusted_link_and_oversize(cloud, monkeypatch):
+    monkeypatch.setattr(settings, 'wa_cloud_token', 'test-only')
+    original = httpx.AsyncClient
+
+    def respond(request):
+        if request.url.host == 'graph.facebook.com':
+            host = 'lookaside.fbsbx.com.invalid' if request.url.path.endswith('/1') else 'lookaside.fbsbx.com'
+            return httpx.Response(200, json={'url': f'https://{host}/file'})
+        assert request.url.host == 'lookaside.fbsbx.com'
+        return httpx.Response(200, content=b'12345', headers={'content-type': 'image/jpeg'})
+
+    monkeypatch.setattr(httpx, 'AsyncClient', lambda **kw: original(transport=httpx.MockTransport(respond), **kw))
+    assert await cloud_api.download_image('1', 10) is None
+    assert await cloud_api.download_image('2', 4) is None

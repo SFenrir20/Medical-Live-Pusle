@@ -11,8 +11,8 @@ from sqlalchemy.exc import IntegrityError
 
 from ...shared.config import settings
 from ..analytics.models import MonitorState
-from ..chat import hooks
-from ..chat.models import ChatChannel, ChatConversation, ChatMessage
+from ..chat import dm_media, hooks
+from ..chat.models import ChatAttachment, ChatChannel, ChatConversation, ChatMessage
 from ..chat.sender import WHATSAPP, active_sender
 from ..chat.service import aware, get_conversation
 from ..social_live.contacts import set_status
@@ -203,7 +203,7 @@ async def record_contact(session, message):
                              value=str(message.id), created_at=now()))
 
 
-async def ingest(session, event, *, sender_key=None):
+async def ingest(session, event, *, sender_key=None, cloud_image=None):
     if sender_key is None:
         sender_key = active_sender()
     at = validate_event(event)
@@ -287,6 +287,9 @@ async def ingest(session, event, *, sender_key=None):
         if not conversation.last_message_at or at > aware(conversation.last_message_at):
             conversation.last_message_at = at
         await session.flush()
+        if cloud_image and sender_key and not message.media_id and message.direction == 'in':
+            message.media_id, message.media_kind = dm_media.new_media_id(), 'image'
+            session.add(ChatAttachment(message_id=message.id, url=cloud_image, attempts=0))
         await apply_receipt(session, message)
         if not event.get('historical', False):
             await after_send(session, message)

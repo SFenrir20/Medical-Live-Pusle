@@ -11,8 +11,7 @@ events the WhatsApp mirror produces and go through the same ingestion (conversat
 funnels, rules), so the inbox does not care which of the two delivered them. Replays are harmless:
 each event gets a deterministic id derived from the Meta message id.
 
-Not here yet (next steps): sending through the Cloud API, templates, and downloading media
-(a photo or audio arrives as the same placeholder the mirror uses until then)."""
+Incoming photos keep a media reference for authenticated retrieval when opened."""
 import hashlib
 import hmac
 import json
@@ -57,6 +56,15 @@ def event_id(*parts) -> str:
     return str(uuid5(NAMESPACE_URL, 'wa-cloud:' + ':'.join(str(p) for p in parts)))
 
 
+def image_ref(message: dict) -> str | None:
+    image = message.get('image')
+    if message.get('type') == 'image' and isinstance(image, dict):
+        ref = image.get('id')
+        if isinstance(ref, str) and re.fullmatch(r'[0-9]{1,64}', ref):
+            return ref
+    return None
+
+
 def text_of(message: dict) -> str:
     """What the conversation shows for a message. Media waits for its download (next step)."""
     kind = message.get('type')
@@ -71,6 +79,8 @@ def text_of(message: dict) -> str:
     if kind in MEDIA_LABEL:
         data = message.get(kind) or {}
         caption = (data.get('caption') or '').strip()
+        if image_ref(message):
+            return caption or '[Imagen]'
         holder = f'[{MEDIA_LABEL[kind]}: consultar en el teléfono]'
         return f'{holder}\n{caption}' if caption else holder
     return '[Mensaje no textual: consultar en el teléfono]'
@@ -150,6 +160,8 @@ def events_of(payload: dict) -> list[dict]:
                 event = {'id': event_id('message', wamid), 'type': 'message', 'phone': f'+{sender}',
                          'external_id': wamid, 'from_me': False, 'at': stamp(message.get('timestamp')),
                          'body': text_of(message)}
+                if ref := image_ref(message):
+                    event['cloud_image'] = ref
                 parent = (message.get('context') or {}).get('id')
                 if isinstance(parent, str) and 0 < len(parent) <= 128:
                     event['reply_to_external_id'] = parent
@@ -194,7 +206,9 @@ def bsuid_events_of(payload: dict) -> list[dict]:
                 if message.get('from') or not wamid or not isinstance(ref, str) or not BSUID.match(ref):
                     continue
                 name = names.get(ref)
-                out.append({'ref': ref, 'message_id': str(wamid)[:128], 'text': text_of(message),
+                image = image_ref(message)
+                out.append({'attachments': [{'kind': 'image', 'url': image}] if image else [],
+                            'ref': ref, 'message_id': str(wamid)[:128], 'text': text_of(message),
                             'at': datetime.fromisoformat(stamp(message.get('timestamp'))), 'from_me': False,
                             'name': name[:128] if isinstance(name, str) and name else None,
                             'sender_key': wanted})
@@ -343,7 +357,8 @@ async def receive(request: Request, session=Depends(get_session)):
     for event in events_of(payload):
         try:
             async with session.begin_nested():
-                await service.ingest(session, event, sender_key=settings.wa_cloud_phone_number_id)
+                await service.ingest(session, event, sender_key=settings.wa_cloud_phone_number_id,
+                                     cloud_image=event.pop('cloud_image', None))
             done += 1
         except service.MirrorEventError as exc:
             # A bad item must not make Meta resend the whole delivery for days: it is skipped.

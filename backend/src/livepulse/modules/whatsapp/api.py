@@ -66,13 +66,15 @@ def media_of(message):
             'name': message.media_name, 'size': message.media_size}
 
 
-def message_item(message):
+def message_item(message, *, cloud=False):
+    missing_image = (cloud and not message.media_id and message.direction == 'in'
+                     and message.body.startswith('[Imagen:'))
     return {'id': message.id, 'direction': message.direction, 'author_kind': message.author_kind,
             'author_id': message.author_id, 'body': message.body, 'status': message.status,
             'error': message.error, 'at': aware(message.created_at),
             'template_preview': message.template_preview, 'is_broadcast': message.broadcast_id is not None,
             'has_image': bool(message.media_id) and (message.media_kind or 'image') == 'image',
-            'media': media_of(message), 'media_unavailable': message.media_kind == service.NO_MEDIA,
+            'media': media_of(message), 'media_unavailable': missing_image or message.media_kind == service.NO_MEDIA,
             'sent_at': aware(message.sent_at), 'delivered_at': aware(message.delivered_at),
             'read_at': aware(message.read_at), 'observed_at': aware(message.observed_at)}
 
@@ -250,7 +252,7 @@ async def detail(conversation_id: int, before: int | None = Query(None, gt=0),
         ChatMessage.conversation_id == conversation.id, ChatMessage.external_id.in_(parent_ids)
     ))).all()) if parent_ids else {}
     result = {**item(conversation, registry), 'messages': [
-        {**message_item(m), 'author_name': names.get(m.author_id), 'quoted_body': quotes.get(m.reply_to_external_id)} for m in reversed(messages[:100])],
+        {**message_item(m, cloud=bool(conversation.sender_key)), 'author_name': names.get(m.author_id), 'quoted_body': quotes.get(m.reply_to_external_id)} for m in reversed(messages[:100])],
               'has_more': len(messages) > 100, 'lives': lives}
     # Viewing in Social Pulse does not send a WhatsApp read receipt.
     return result
@@ -295,6 +297,10 @@ async def image(message_id: int, who=Depends(reader), session=Depends(get_sessio
     if message is None or not message.media_id:
         raise HTTPException(404, 'Imagen no encontrada.')
     conversation, _ = await access(session, message.conversation_id, who)
+    if conversation.channel_id == service.CHANNEL and conversation.sender_key:
+        content, mime = await cloud_image(session, message)
+        return Response(content, media_type=mime, headers={'Cache-Control': 'private, no-store',
+                                                           'X-Content-Type-Options': 'nosniff'})
     try:
         data = await gateway.call('/images/' + message.media_id)
         if data.get('phone') != conversation.phone:
@@ -353,6 +359,9 @@ async def media(message_id: int, request: Request, who=Depends(reader), session=
     conversation, _ = await access(session, message.conversation_id, who)
     if conversation.channel_id != service.CHANNEL:
         return await social_media(session, message, kind, request)
+    if conversation.sender_key and kind == 'image':
+        content, mime = await cloud_image(session, message)
+        return file_response(content, mime, True, None, request)
     path, allowed, limit, inline = MEDIA_RULES[kind]
     try:
         data = await gateway.call(path + message.media_id)
@@ -370,6 +379,23 @@ async def media(message_id: int, request: Request, who=Depends(reader), session=
     if len(content) > limit:
         raise HTTPException(413, f'El archivo supera los {limit // MB} MB.')
     return file_response(content, mime, inline, message.media_name, request)
+
+
+async def cloud_image(session, message):
+    attachment = await dm_media.of_message(session, message.id)
+    if attachment is None or message.media_kind != 'image':
+        raise HTTPException(404, 'Imagen no encontrada.')
+    if attachment.data is None:
+        found = await cloud_api.download_image(attachment.url, MAX_IMAGE)
+        if not found:
+            raise HTTPException(503, 'No se pudo descargar la imagen de WhatsApp.')
+        attachment.mime, attachment.data = found
+        attachment.size, attachment.fetched_at, attachment.url = len(found[1]), service.now(), None
+        await session.commit()
+        return found[1], found[0]
+    if attachment.mime not in MEDIA_RULES['image'][1]:
+        raise HTTPException(502, 'Formato de imagen no compatible.')
+    return attachment.data, attachment.mime
 
 
 async def social_media(session, message, kind: str, request: Request):

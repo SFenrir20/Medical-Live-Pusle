@@ -71,3 +71,16 @@ async def test_a_manager_hears_about_leads_only(env, people):
     await inbound(factory, '+51900000003', 'Otra cosa', advisor='ana')
     got = await poll(client, 'gerente', base['last_id'])
     assert got['view'] == 'team' and [i['kind'] for i in got['items']] == ['lead']
+
+
+async def test_a_reply_in_a_chat_nobody_has_taken_rings_for_everyone(env, people):
+    client, factory = env
+    async with factory() as s, s.begin():          # the chat starts with our message (a broadcast)
+        row = await service.conversation_for(s, '+51900000009')
+        s.add(ChatMessage(conversation_id=row.id, direction='out', author_kind='agent', body='Promo',
+                          status='sent'))
+    bases = {u: (await poll(client, u))['last_id'] for u in ('ana', 'gerente')}
+    await inbound(factory, '+51900000009', 'Quiero reagendar')
+    for user, after in bases.items():
+        got = (await poll(client, user, after))['items']
+        assert [(i['kind'], i['free']) for i in got] == [('message', True)], user
