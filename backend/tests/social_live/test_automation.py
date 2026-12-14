@@ -19,7 +19,7 @@ from livepulse.shared.config import settings
 INGEST = {'Authorization': 'Bearer ingest-secret'}
 READ = {'Authorization': 'Bearer read-secret'}
 API, AUTO, CHAT = '/api/social-live', '/api/automation', '/api/chat'
-ROLES = {'root': None, 'jefa': 'jefe_marketing', 'sup': 'supervisor', 'ana': 'agente_ventas'}
+ROLES = {'root': None, 'jefa': 'jefe_marketing', 'ger': 'gerente', 'sup': 'supervisor', 'ana': 'agente_ventas'}
 PATIENT = '+51987654321'
 
 
@@ -474,6 +474,36 @@ async def seed_contacts(client, count):
             'timestamp': (engine.utcnow() - timedelta(minutes=500 - i)).isoformat()})
         phones.append('+51' + phone)
     return phones
+
+
+async def test_marketing_head_can_send_broadcasts_without_managing_bots(world):
+    client, factory = world
+    phones = await seed_contacts(client, 1)
+    headers = person('jefa')
+    overview = await client.get(f'{AUTO}/overview', headers=headers)
+    assert overview.json()['can_manage'] is False
+    url = f'{AUTO}/broadcasts'
+    body = {'name': 'Campaña', 'channel_id': 'simulador', 'body': 'Hola',
+            'audience': {'statuses': ['new'], 'require_consent': False}}
+    for user in ('ger', 'ana'):
+        assert (await client.post(url, headers=person(user), json=body)).status_code == 403
+    preview = await client.post(f'{url}/preview', headers=headers, json={'audience': body['audience']})
+    assert preview.json()['count'] == 1
+    created = await client.post(url, headers=headers, json=body)
+    assert created.status_code == 201, created.text
+    campaign = f"{url}/{created.json()['id']}"
+    test = await client.post(f'{campaign}/test', headers=headers, json={'phone': phones[0]})
+    assert test.status_code == 200, test.text
+    for user in ('ger', 'ana'):
+        assert (await client.post(f'{campaign}/start', headers=person(user),
+                                  json={'confirm_total': 1})).status_code == 403
+    started = await client.post(f'{campaign}/start', headers=headers, json={'confirm_total': 1})
+    assert started.json()['status'] == 'sending'
+    for action in ('pause', 'resume'):
+        assert (await client.post(f'{campaign}/{action}', headers=headers)).status_code == 200
+    assert await broadcast_sender.tick(factory) == 1
+    result = (await client.get(campaign, headers=headers)).json()
+    assert result['sent'] == 1 and 'recipients' not in result
 
 
 async def test_broadcast_lifecycle_on_the_simulator(world):

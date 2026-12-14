@@ -78,7 +78,9 @@ async def test_each_clerk_role_opens_exactly_its_views(env):
     # The documented access table, as permissions.
     assert 'contacts:update' in PERMISSIONS['agente_ventas']
     assert 'read' not in PERMISSIONS['agente_ventas']
-    assert {'read', 'export'} <= PERMISSIONS['gerente'] == PERMISSIONS['jefe_marketing']
+    assert {'read', 'export'} <= PERMISSIONS['gerente']
+    assert PERMISSIONS['jefe_marketing'] == PERMISSIONS['gerente'] | {'broadcasts:manage'}
+    assert 'broadcasts:manage' not in PERMISSIONS['gerente']
     assert 'contacts:read' not in PERMISSIONS['gerente']
     assert {'contacts:read_all', 'contacts:assign_any'} <= PERMISSIONS['supervisor']
     assert PERMISSIONS['supervisor'] == PERMISSIONS['admin']

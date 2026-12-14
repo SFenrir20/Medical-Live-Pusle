@@ -252,6 +252,22 @@ def dm_events_of(payload: dict) -> list[dict]:
 FILES_PER_DELIVERY = 4          # downloaded while Meta waits; the rest on first view
 
 
+def dm_census(payload: dict) -> dict[str, int]:
+    """Counts only, to tell "Meta sent nothing" from "we ignored it": entries for another page or
+    account (a wrong META_*_ID), items in `messaging` and in `changes` (another payload format)."""
+    account_id = (settings.meta_messenger_page_id if payload.get('object') == 'page'
+                  else settings.meta_instagram_account_id)
+    out = {'entries': 0, 'other_account': 0, 'messaging': 0, 'changes': 0}
+    for entry in payload.get('entry') or []:
+        out['entries'] += 1
+        if account_id and account_id != 'me' and str(entry.get('id')) != account_id:
+            out['other_account'] += 1
+            continue
+        out['messaging'] += len(entry.get('messaging') or [])
+        out['changes'] += len(entry.get('changes') or [])
+    return out
+
+
 async def receive_dms(session, kind: str, payload: dict):
     done = 0
     pending: list = []
@@ -265,6 +281,12 @@ async def receive_dms(session, kind: str, payload: dict):
         except (dm.DmError, ValueError, OverflowError, OSError) as exc:
             log.warning('Direct message skipped (platform=%s reason=%s)', kind, getattr(exc, 'code', type(exc).__name__))
     await session.commit()
+    seen = dm_census(payload)
+    if seen['other_account'] or seen['changes'] or not done:
+        log.warning('%s delivery not stored (entries=%s other_account=%s messaging=%s changes=%s stored=%s)',
+                    kind, seen['entries'], seen['other_account'], seen['messaging'], seen['changes'], done)
+    else:
+        log.info('%s delivery (messaging=%s stored=%s)', kind, seen['messaging'], done)
     if pending:
         for attachment, file_kind in pending[:FILES_PER_DELIVERY]:
             await dm_media.fetch(session, attachment, file_kind)

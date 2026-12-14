@@ -502,7 +502,10 @@ export function CrmPage() {
                 por defecto y solo llegan a una lista de prueba; la audiencia puede limitarse a
                 quienes autorizaron WhatsApp.
               </p>
-              <BroadcastsTab channels={overview.channels} canManage={overview.can_manage} />
+              <BroadcastsTab
+                channels={overview.channels}
+                canManage={overview.can_manage || permissions.includes("broadcasts:manage")}
+              />
             </>
           )}
           {tab === "automations" && (
