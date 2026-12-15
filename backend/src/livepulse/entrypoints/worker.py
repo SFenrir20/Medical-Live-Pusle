@@ -11,6 +11,7 @@ from ..modules.analytics.processor import handle_event  # noqa: F401
 from ..modules.automation import broadcasts as broadcast_sender
 from ..modules.automation import engine as flow_engine
 from ..modules.broadcasts.models import RawEvent
+from ..modules.crm import autopipeline
 from ..modules.social_live import distribution
 from ..modules.social_live.publisher import publish_batch
 from ..modules.social_live.retention import purge_expired
@@ -35,7 +36,14 @@ async def process_batch(factory=SessionLocal, limit=100):
 
 async def run_forever(poll_s=2):
     last_purge = None
+    appointment_cursor = 0
     while True:
+        if appointment_cursor is not None:
+            try:
+                appointment_cursor, moved = await autopipeline.backfill_batch(SessionLocal, appointment_cursor)
+                log.info('Appointment history: moved=%d complete=%s', moved, appointment_cursor is None)
+            except Exception:
+                log.exception('Appointment history failed; will retry next tick')
         try:
             await process_batch()
         except Exception:

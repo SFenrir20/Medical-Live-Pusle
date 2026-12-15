@@ -8,7 +8,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 
 from livepulse.modules.analytics.models import UserRole
-from livepulse.modules.chat.models import ChatConversation
+from livepulse.modules.chat.models import ChatConversation, ChatMessage
 from livepulse.modules.crm import autopipeline  # noqa: F401  (registers the rule)
 from livepulse.modules.crm import models as cm
 from livepulse.modules.social_live.models import ContactAudit, PhoneRegistry
@@ -304,3 +304,44 @@ async def test_branches_and_shifts_are_managed_by_the_admin(world):
                               json={'text': 'x'})).status_code == 403
     assert (await client.post(f'{CRM}/automation/preview', headers=auth('sup'),
                               json={'text': 'hola'})).json() == {'is_appointment': False}
+
+
+async def test_backfill_short_confirmations_is_local_idempotent_and_preserves_progress(world):
+    client, factory = world
+    ids = [await open_chat(client, phone) for phone in [LIVE_PHONE, '+51910000001', '+51910000002',
+                                                        '+51910000003', '+51910000004', '+51910000005']]
+    sent = NOW - timedelta(minutes=10)
+    async with factory() as s, s.begin():
+        pipe = cm.Pipeline(name='Citas', auto_qualified=True)
+        s.add(pipe)
+        await s.flush()
+        first = cm.PipelineStage(pipeline_id=pipe.id, name='Cita', position=0)
+        advanced = cm.PipelineStage(pipeline_id=pipe.id, name='Operado', position=1)
+        s.add_all([first, advanced])
+        await s.flush()
+        s.add(cm.PipelineCard(pipeline_id=pipe.id, conversation_id=ids[1], stage_id=advanced.id, value_cents=500))
+        for i, cid in enumerate(ids):
+            chat = await s.get(ChatConversation, cid)
+            chat.stage = 'discarded' if i == 2 else 'contacted' if i == 1 else 'new'
+            for _ in range(2):
+                s.add(ChatMessage(conversation_id=cid, author_kind='agent', author_id='ana', direction='out',
+                                  body='Perfecto 👌 Cita agendada, te esperamos ✅', created_at=sent, sent_at=sent,
+                                  status='blocked' if i == 3 else 'read', broadcast_id=1 if i == 4 else None))
+    await client.patch(f'{CRM}/conversations/{ids[5]}', headers=auth('ana'), json={'stage': 'contacted'})
+    cursor, total = 0, 0
+    while cursor is not None:
+        cursor, moved = await autopipeline.backfill_batch(factory, cursor, limit=3)
+        total += moved
+    assert total == 2
+    assert await autopipeline.backfill_batch(factory) == (None, 0)
+    async with factory() as s:
+        registry = await s.scalar(select(PhoneRegistry).where(PhoneRegistry.phone == LIVE_PHONE))
+        assert registry.status == 'qualified' and registry.advisor_id == 'ana'
+        assert [(await s.get(ChatConversation, cid)).stage for cid in ids[1:]] == [
+            'qualified', 'discarded', 'new', 'new', 'contacted']
+        cards = (await s.scalars(select(cm.PipelineCard).where(cm.PipelineCard.pipeline_id == pipe.id)
+                                .order_by(cm.PipelineCard.conversation_id))).all()
+        assert [(c.conversation_id, c.stage_id, c.value_cents) for c in cards] == [
+            (ids[0], first.id, 0), (ids[1], advanced.id, 500)]
+        assert len((await s.scalars(select(ChatMessage))).all()) == 12
+        assert len((await s.scalars(select(cm.AutoLog))).all()) == 2
