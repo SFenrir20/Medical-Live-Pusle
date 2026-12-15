@@ -21,7 +21,6 @@ from .classify import phones_in
 from .medical360 import inbox as m360_inbox
 from .medical360 import monitor as m360_monitor
 from .models import (
-    EventFact,
     Lead,
     LeadAlias,
     LeadAudit,
@@ -86,9 +85,8 @@ async def monitor_status(user=Depends(marketing), session=Depends(get_session)):
                          'error': row.last_error if row else None}
                         for a in settings.tiktok_accounts
                         for row in [next((r for r in rows if r.account_id == a), None)]],
-            'pending_events': await session.scalar(select(func.count()).select_from(RawEvent)
-                .outerjoin(EventFact, EventFact.event_id == RawEvent.event_id)
-                .where(EventFact.event_id.is_(None))),
+            'pending_events': await session.scalar(select(func.count()).select_from(RawEvent).where(
+                RawEvent.broadcast_id.is_not(None), RawEvent.processed_at.is_(None))),
             'unlinked_events': await session.scalar(select(func.count()).select_from(RawEvent)
                 .where(RawEvent.broadcast_id.is_(None)))}
 

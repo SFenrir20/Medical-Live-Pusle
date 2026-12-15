@@ -21,22 +21,25 @@ from ..shared.db import SessionLocal
 log = logging.getLogger(__name__)
 
 
-async def process_batch(factory=SessionLocal, limit=100):
-    processed = 0
+async def process_batch(factory=SessionLocal, limit=100, *, reconcile=False):
+    # The processor writes the fact and processed_at in the same transaction.
+    # Only the periodic repair needs to compare historical rows against event_facts.
+    pending = RawEvent.processed_at.is_(None)
+    if reconcile:
+        pending = ~exists(select(EventFact.event_id).where(EventFact.event_id == RawEvent.event_id))
     async with factory() as session, session.begin():
         rows = (await session.scalars(select(RawEvent.event_id).where(
-            RawEvent.broadcast_id.is_not(None),
-            ~exists(select(EventFact.event_id).where(EventFact.event_id == RawEvent.event_id)))
+            RawEvent.broadcast_id.is_not(None), pending)
             .order_by(RawEvent.occurred_at, RawEvent.event_id).limit(limit)
             .with_for_update(skip_locked=True))).all()
         for event_id in rows:
             await handle_event(session, event_id)
-            processed += 1
-    return processed
+    return len(rows)
 
 
 async def run_forever(poll_s=2):
     last_purge = None
+    next_repair = datetime.now(timezone.utc) + timedelta(minutes=5)
     appointment_cursor = 0
     while True:
         if appointment_cursor is not None:
@@ -46,7 +49,13 @@ async def run_forever(poll_s=2):
             except Exception:
                 log.exception('Appointment history failed; will retry next tick')
         try:
-            await process_batch()
+            processed = await process_batch()
+            now = datetime.now(timezone.utc)
+            if not processed and now >= next_repair:
+                next_repair = now + timedelta(minutes=15)  # also throttle failed repairs
+                repaired = await process_batch(reconcile=True)
+                if repaired < 100:
+                    next_repair = now + timedelta(days=1)
         except Exception:
             log.exception('Event processing failed; transaction rolled back')
         try:

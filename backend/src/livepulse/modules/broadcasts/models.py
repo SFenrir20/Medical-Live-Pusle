@@ -17,6 +17,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -57,4 +58,9 @@ class RawEvent(Base):
     __table_args__ = (
         Index("ix_raw_events_account_occurred", "account_id", "occurred_at"),
         Index("ix_raw_events_published", "published_at", "occurred_at"),
+        # Only what the worker still has to process / link (migration 0037).
+        Index("ix_raw_events_pending", "occurred_at", "event_id",
+              postgresql_where=text("processed_at IS NULL AND broadcast_id IS NOT NULL"),
+              sqlite_where=text("processed_at IS NULL AND broadcast_id IS NOT NULL")),
+        Index("ix_raw_events_unlinked", "event_id", postgresql_where=text("broadcast_id IS NULL")),
     )
