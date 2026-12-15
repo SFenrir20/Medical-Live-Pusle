@@ -14,7 +14,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
-from sqlalchemy import String, and_, case, cast, exists, func, or_, select
+from sqlalchemy import BigInteger, String, and_, case, cast, exists, func, or_, select
 from starlette.concurrency import run_in_threadpool
 
 from ...shared.config import settings
@@ -78,19 +78,22 @@ def visible_conversations(who, *, include_incoming=False):
         visible_sender(), ChatConversation.channel_id.in_(wa_api.INBOX_CHANNELS))
     if settings.wa_send_via == 'cloud':
         me = who['user_id']
-        launched = select(AutomationAudit.entity_id).where(
+        # Two small id lists read through indexes (ix_chat_messages_out_author, ix_chat_messages_broadcast)
+        # instead of one EXISTS with ORs, which PostgreSQL could only answer by reading every message.
+        left = (ChatMessage.direction == 'out', ChatMessage.status.in_(('sent', 'delivered', 'read')))
+        launched = select(cast(AutomationAudit.entity_id, BigInteger)).where(
             AutomationAudit.entity == 'broadcast', AutomationAudit.action == 'start',
             AutomationAudit.actor == me)
-        sent = exists(select(ChatMessage.id).where(
-            ChatMessage.conversation_id == ChatConversation.id, ChatMessage.direction == 'out',
-            ChatMessage.status.in_(('sent', 'delivered', 'read')),
-            or_(and_(ChatMessage.author_kind == 'agent', ChatMessage.author_id == me),
-                and_(ChatMessage.broadcast_id.is_not(None), ChatMessage.author_id == me),
-                and_(ChatMessage.author_id == 'broadcast:' + cast(ChatMessage.broadcast_id, String),
-                     cast(ChatMessage.broadcast_id, String).in_(launched)))))
+        written = select(ChatMessage.conversation_id).where(
+            *left, ChatMessage.author_id == me,
+            or_(ChatMessage.author_kind == 'agent', ChatMessage.broadcast_id.is_not(None)))
+        broadcast = select(ChatMessage.conversation_id).where(
+            *left, ChatMessage.broadcast_id.in_(launched),
+            ChatMessage.author_id == 'broadcast:' + cast(ChatMessage.broadcast_id, String))
+        sent = or_(ChatConversation.id.in_(written), ChatConversation.id.in_(broadcast))
         if include_incoming:
-            received = exists(select(ChatMessage.id).where(
-                ChatMessage.conversation_id == ChatConversation.id, ChatMessage.direction == 'in'))
+            # Every incoming message stamps last_inbound_at (old rows: migration 0038).
+            received = ChatConversation.last_inbound_at.is_not(None)
             channels = or_(and_(ChatConversation.channel_id == wa.CHANNEL, or_(sent, received)),
                            ChatConversation.channel_id.in_(wa_api.DM_CHANNELS))
         else:
@@ -133,12 +136,13 @@ async def build_items(session, rows, who) -> list[dict]:
     last: dict[int, ChatMessage] = {}
     consent, opted, lives = {}, set(), {}
     if ids:
-        ranked = select(ChatMessage.id, func.row_number().over(
-            partition_by=ChatMessage.conversation_id,
-            order_by=(ChatMessage.created_at.desc(), ChatMessage.id.desc())).label('position')).where(
-                ChatMessage.conversation_id.in_(ids)).subquery()
-        found = (await session.scalars(select(ChatMessage).join(
-            ranked, ranked.c.id == ChatMessage.id).where(ranked.c.position == 1))).all()
+        # The newest message of each chat: one short index lookup per chat (LIMIT 1), instead of
+        # numbering every message of the page's chats to keep the first.
+        newest = (select(ChatMessage.id).where(ChatMessage.conversation_id == ChatConversation.id)
+                  .order_by(ChatMessage.created_at.desc(), ChatMessage.id.desc()).limit(1)
+                  .correlate(ChatConversation).scalar_subquery())
+        found = (await session.scalars(select(ChatMessage).where(ChatMessage.id.in_(
+            select(newest).where(ChatConversation.id.in_(ids)))))).all()
         last = {m.conversation_id: m for m in found}
         consent = {c.phone: c.status for c in (await session.scalars(select(ChatConsent).where(
             ChatConsent.phone.in_(phones)))).all()}
