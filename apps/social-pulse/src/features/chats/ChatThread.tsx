@@ -1,3 +1,4 @@
+import { createOutbox } from "./outbox";
 import { ImagePreview } from "./ChatImage";
 import { TemplateDialog } from "./TemplateDialog";
 import { MessageMedia } from "./ChatMedia";
@@ -302,9 +303,20 @@ export function ChatThread({
   const [actionsOpen, setActionsOpen] = useState(false);
   const [templateOpen, setTemplateOpen] = useState(false);
   const [draft, setDraft] = useState("");
-  const [sending, setSending] = useState("");
+  const [outbox] = useState(createOutbox);
+  const [pending, setPending] = useState<{ text: string; file?: File }[]>([]);
+  const [unsent, setUnsent] = useState<string[]>([]);
+  const sending = pending.length > 0;
+  useEffect(() => {
+    if (!sending && !unsent.length) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = true;
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [sending, unsent.length]);
   const [unconfirmed, setUnconfirmed] = useState("");
-  const submitting = useRef(false);
   const [attachment, setAttachment] = useState<File | undefined>();
   const [imageError, setImageError] = useState("");
   const fileInput = useRef<HTMLInputElement>(null);
@@ -335,7 +347,7 @@ export function ChatThread({
   useEffect(() => {
     if (!before && follow.current && list.current)
       list.current.scrollTop = list.current.scrollHeight;
-  }, [thread?.messages.length, conversationId, before]);
+  }, [thread?.messages.length, conversationId, before, pending.length]);
 
   const messages = useMemo(() => {
     const all = thread?.messages ?? [];
@@ -396,23 +408,22 @@ export function ChatThread({
   const submit = async (event?: FormEvent) => {
     event?.preventDefault();
     const text = draft.trim();
-    if ((!text && !attachment) || submitting.current || busy || !canWrite) return;
-    submitting.current = true;
-    setSending(text || "Imagen");
+    if ((!text && !attachment) || !canWrite || (busy && !outbox.active) ||
+        (outbox.active && attachment)) return;
     setDraft("");
     follow.current = true;
-    try {
-      if (await onSend(text, attachment)) {
-        setAttachment(undefined);
-        if (unconfirmed === text) setUnconfirmed("");
-      } else {
-        setDraft((current) => current || draft);
-        setUnconfirmed(text);
+    await outbox.submit({ text, file: attachment }, async (body, file) => {
+      const ok = await onSend(body, file);
+      if (ok) {
+        if (file) setAttachment(undefined);
+        setUnconfirmed((old) => old === body ? "" : old);
       }
-    } finally {
-      setSending("");
-      submitting.current = false;
-    }
+      return ok;
+    }, setPending, (first, rest) => {
+      setDraft((current) => current || first.text);
+      setUnconfirmed(first.text);
+      setUnsent((old) => [...old, ...rest.map((item) => item.text)]);
+    });
   };
   const key = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key === "Enter" && !event.shiftKey) {
@@ -640,6 +651,14 @@ export function ChatThread({
             />
           );
         })}
+        {pending.map((reply, index) => (
+          <div key={index} className="mt-1 max-w-[85%] shrink-0 self-end rounded-xl bg-[#dcf8c6] px-3 py-2 text-sm shadow-sm">
+            <div className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{reply.text || "Imagen"}</div>
+            <div role="status" className="mt-1 flex items-center justify-end gap-1 text-xs text-muted">
+              <Clock size={12} /> {index === 0 ? "Enviando…" : "En espera"}
+            </div>
+          </div>
+        ))}
       </div>
 
       <div className="relative border-t border-line bg-[#f0f2f5] p-2.5">
@@ -778,13 +797,17 @@ export function ChatThread({
           </div>
         )}
 
-        {sending && (
-          <div role="status" className="mb-2 flex items-center gap-2 rounded-lg bg-emerald-50 px-3 py-2 text-xs text-emerald-900">
-            <Clock size={14} className="shrink-0" />
-            <span className="shrink-0">Enviando…</span>
-            <span className="truncate">{sending}</span>
+        {unsent.map((body, index) => (
+          <div key={index} className="mb-2 rounded-lg bg-amber-50 p-2 text-xs text-amber-900">
+            <button type="button" className="float-right underline" disabled={!!draft || busy}
+              onClick={() => {
+                setDraft(body);
+                setUnsent((old) => old.filter((_, i) => i !== index));
+              }}>Recuperar borrador</button>
+            No enviado
+            <p className="max-h-20 overflow-auto whitespace-pre-wrap break-words">{body}</p>
           </div>
-        )}
+        ))}
         {unconfirmed && unconfirmed !== draft.trim() && (
           <div className="mb-2 rounded-lg bg-amber-50 p-2 text-xs text-amber-900">
             <button type="button" className="float-right" onClick={() => setUnconfirmed("")} aria-label="Cerrar aviso de envío"><X size={14} /></button>
@@ -887,7 +910,7 @@ export function ChatThread({
             <Clock size={19} />
           </button>
           <button
-            disabled={busy || !canWrite || (!draft.trim() && !attachment)}
+            disabled={(busy && !sending) || !canWrite || (!draft.trim() && !attachment) || (sending && !!attachment)}
             title="Enviar"
             aria-label="Enviar"
             className="grid size-10 shrink-0 place-items-center rounded-full bg-[#00a884] text-white disabled:opacity-40"

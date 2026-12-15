@@ -7,6 +7,7 @@ from uuid import UUID
 
 from fastapi import HTTPException
 from sqlalchemy import or_, select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 
 from ...shared.config import settings
@@ -207,15 +208,21 @@ async def ingest(session, event, *, sender_key=None, cloud_media=None):
     if sender_key is None:
         sender_key = active_sender()
     at = validate_event(event)
-    if await session.get(MirrorEvent, event['id']):
+    # Reserve the event in the same transaction as its effects. A concurrent
+    # replay waits for commit, or takes over if the first attempt rolls back.
+    claimed = await session.scalar(insert(MirrorEvent).values(id=event['id'])
+                                   .on_conflict_do_nothing(index_elements=[MirrorEvent.id])
+                                   .returning(MirrorEvent.id))
+    if claimed is None:
         return
     phone = event['phone']
     external_id = event['external_id']
     if event['type'] == 'receipt':
-        receipt = await session.get(MirrorReceipt, external_id)
-        if receipt is None:
-            receipt = MirrorReceipt(external_id=external_id, phone=phone)
-            session.add(receipt)
+        # Different statuses have distinct event IDs but share a receipt. Serialize
+        # the clock merge so a late observation cannot overwrite a provider time.
+        await session.execute(insert(MirrorReceipt).values(external_id=external_id, phone=phone)
+                              .on_conflict_do_nothing(index_elements=[MirrorReceipt.external_id]))
+        receipt = await session.get(MirrorReceipt, external_id, with_for_update=True, populate_existing=True)
         if receipt.phone != phone:
             raise MirrorEventError('receipt_phone_mismatch')
         field = {'sent': 'sent_at', 'delivered': 'delivered_at', 'read': 'read_at'}[event['status']]
@@ -296,7 +303,6 @@ async def ingest(session, event, *, sender_key=None, cloud_media=None):
             await after_send(session, message)
     else:
         raise MirrorEventError('unknown_event_type')
-    session.add(MirrorEvent(id=event['id']))
 
 
 async def queue_message(session, conversation, actor, request_id, text, media_id=None):

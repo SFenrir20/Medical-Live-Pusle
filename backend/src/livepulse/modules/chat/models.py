@@ -123,6 +123,13 @@ class ChatMessage(Base):
         Index('ix_chat_messages_conv', 'conversation_id', 'created_at'),
         Index('ix_chat_messages_author', 'author_kind', 'created_at'),
         Index('ix_chat_messages_sent', 'conversation_id', 'sent_at'),
+        # Who wrote to which chat (visibility with the official API) and status receipts (0038).
+        Index('ix_chat_messages_out_author', 'author_id', 'conversation_id',
+              postgresql_where=text("direction = 'out'"), sqlite_where=text("direction = 'out'")),
+        Index('ix_chat_messages_broadcast', 'broadcast_id', 'conversation_id',
+              postgresql_where=text('broadcast_id IS NOT NULL'), sqlite_where=text('broadcast_id IS NOT NULL')),
+        Index('ix_chat_messages_external_id', 'external_id',
+              postgresql_where=text('external_id IS NOT NULL'), sqlite_where=text('external_id IS NOT NULL')),
     )
 
 

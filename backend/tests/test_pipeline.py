@@ -216,3 +216,41 @@ async def test_medical360_bridge_exposes_comment_phone_state_and_monitor(databas
     assert row['comments'] == 2 and row['peak_viewers'] == 40
     assert row['contacts'] == 1 and row['contacts_pending'] == 0
     assert row['started_at']['lima'].endswith('-05:00') and row['ended_at']['utc'] is None
+
+
+async def test_concurrent_whatsapp_status_webhooks(database, monkeypatch):
+    import hashlib
+    import hmac
+    import json
+
+    from livepulse.modules.whatsapp import service
+    from livepulse.modules.whatsapp.models import MirrorEvent, MirrorReceipt
+
+    factory, client = database
+    monkeypatch.setattr(settings, 'wa_send_via', 'cloud')
+    monkeypatch.setattr(settings, 'wa_cloud_app_secret', 'test-secret')
+    monkeypatch.setattr(settings, 'wa_cloud_phone_number_id', '12345')
+    async with factory.begin() as session:
+        await service.ensure_channel(session)
+
+    async def post(state, offset):
+        status = {'id': 'wamid.race', 'recipient_id': '51900000001', 'status': state,
+                  'timestamp': str(int(T.timestamp()) + offset)}
+        value = {'messaging_product': 'whatsapp', 'metadata': {'phone_number_id': '12345'},
+                 'statuses': [status]}
+        payload = {'object': 'whatsapp_business_account',
+                   'entry': [{'changes': [{'field': 'messages', 'value': value}]}]}
+        body = json.dumps(payload).encode()
+        signature = hmac.new(b'test-secret', body, hashlib.sha256).hexdigest()
+        response = await client.post('/api/whatsapp-cloud/webhook', content=body,
+                                     headers={'X-Hub-Signature-256': 'sha256=' + signature})
+        assert response.status_code == 200
+
+    await asyncio.gather(*(post(state, offset) for state, offset in
+                           [('read', 2), ('sent', 0), ('delivered', 1), ('read', 2), ('sent', 0)]))
+    async with factory() as session:
+        receipt = await session.get(MirrorReceipt, 'wamid.race')
+        assert receipt.sent_at == T
+        assert receipt.delivered_at == T + timedelta(seconds=1)
+        assert receipt.read_at == T + timedelta(seconds=2)
+        assert await session.scalar(select(func.count()).select_from(MirrorEvent)) == 3
