@@ -148,7 +148,10 @@ export function ChatsPage() {
 
   useEffect(() => {
     if (!mayRead) return;
-    return pollVisible(refreshList, 4000, (e) => setError(problem(e)), 100);
+    return pollVisible(refreshList, 4000, (e) => setError(problem(e)), 100, {
+      wants: () => true,
+      gap: 1500,
+    });
   }, [mayRead, refreshList]);
 
   // The status probe never holds up the inbox, and resumes immediately on reconnect.
@@ -177,6 +180,8 @@ export function ChatsPage() {
       },
       10000,
       () => undefined,
+      0,
+      { wants: (event) => event.k !== "p", gap: 2000 },
     );
   }, [mayRead, selected]);
 
@@ -202,6 +207,8 @@ export function ChatsPage() {
       },
       3000,
       (e) => setError(problem(e)),
+      0,
+      { wants: (event) => event.c === selected, gap: 250 },
     );
   }, [mayRead, selected, before]);
 

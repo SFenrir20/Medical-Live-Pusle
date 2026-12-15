@@ -49,6 +49,7 @@ async def handle_event(session, event_id):
     if row is None:
         return {'status': 'unknown-event', 'deduped': False}
     if await session.get(EventFact, row.event_id):
+        row.processed_at = row.processed_at or datetime.now(timezone.utc)   # leave the pending list
         return {'status': 'already-processed', 'deduped': True}
     if row.broadcast_id is None:
         return {'status': 'unlinked', 'deduped': False}

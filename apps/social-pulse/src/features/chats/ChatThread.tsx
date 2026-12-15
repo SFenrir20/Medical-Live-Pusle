@@ -381,9 +381,9 @@ export function ChatThread({
   // Meta only lets a page answer within 24 hours of the person's last message.
   const lastIn = [...(thread?.messages ?? [])].reverse().find((m) => m.direction === "in");
   const windowClosed =
-    (!isWhatsapp || cloudMode) &&
+    !!thread && (!isWhatsapp || cloudMode) &&
     (!lastIn || Date.now() - new Date(lastIn.at).getTime() > 24 * 3600 * 1000);
-  const answerable = platformReady && !windowClosed;
+  const answerable = !!thread && platformReady && !windowClosed;
   const canWrite = canSend && own && loaded && answerable && (!isWhatsapp || connected);
   const canTemplate = canSend && own && loaded && cloudMode && connected && !!onTemplate;
   const stage = stageOf(head.stage);
@@ -682,9 +682,13 @@ export function ChatThread({
         )}
         {canSend && own && isWhatsapp && !connected && (
           <p className="px-2 pb-2 text-xs text-amber-800">
-            {cloudMode
-              ? "La API oficial de WhatsApp no está configurada en el servidor: no se puede enviar ahora."
-              : "WhatsApp no está conectado o la sincronización no está al día: no se puede enviar ahora."}
+            {status.state === "connecting"
+              ? "Verificando la conexión de WhatsApp…"
+              : status.state === "check_failed"
+                ? "No se pudo verificar WhatsApp. Reintentando…"
+                : cloudMode
+                  ? "La API oficial de WhatsApp no está configurada en el servidor: no se puede enviar ahora."
+                  : "WhatsApp no está conectado o la sincronización no está al día: no se puede enviar ahora."}
           </p>
         )}
 

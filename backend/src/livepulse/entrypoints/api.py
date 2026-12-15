@@ -7,6 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from ..modules.analytics.api import router as analytics_router
 from ..modules.analytics.ocr import router as ocr_router
 from ..modules.automation.api import router as automation_router
+from ..modules.chat import live
 from ..modules.chat.api import router as chat_router
 from ..modules.chat.tiktok_messaging import router as tiktok_messaging_router
 from ..modules.crm.api import router as crm_router
@@ -42,7 +43,7 @@ if not _app_log.handlers:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    async with sender_pool():
+    async with sender_pool(), live.listening():
         yield
 
 
@@ -59,6 +60,7 @@ app.include_router(audience_router)
 app.include_router(presence_router)
 app.include_router(chat_router)
 app.include_router(whatsapp_router)
+app.include_router(live.router)
 app.include_router(whatsapp_cloud_router)
 app.include_router(crm_router)
 app.include_router(home_router)

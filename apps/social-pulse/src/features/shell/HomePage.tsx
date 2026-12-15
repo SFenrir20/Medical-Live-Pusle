@@ -213,6 +213,8 @@ export function HomePage() {
       },
       30000,
       (e) => setError(problem(e, "No se pudo actualizar el resumen.")),
+      0,
+      { wants: () => true, gap: 5000 },
     );
   }, [mayRead, user?.id, revision]);
 
