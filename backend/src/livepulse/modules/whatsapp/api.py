@@ -258,7 +258,7 @@ async def detail(conversation_id: int, before: int | None = Query(None, gt=0),
     quotes = dict((await session.execute(select(ChatMessage.external_id, ChatMessage.body).where(
         ChatMessage.conversation_id == conversation.id, ChatMessage.external_id.in_(parent_ids)
     ))).all()) if parent_ids else {}
-    result = {**item(conversation, registry), 'messages': [
+    result = {**item(conversation, registry), 'cloud': cloud_api.ready(), 'messages': [
         {**message_item(m, cloud=bool(conversation.sender_key)), 'author_name': names.get(m.author_id), 'quoted_body': quotes.get(m.reply_to_external_id)} for m in reversed(messages[:100])],
               'has_more': len(messages) > 100, 'lives': lives}
     # Viewing in Social Pulse does not send a WhatsApp read receipt.

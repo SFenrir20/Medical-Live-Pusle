@@ -105,6 +105,10 @@ async def test_a_signed_message_becomes_a_conversation_and_a_replay_changes_noth
         assert len(rows) == 1
         assert (rows[0].direction, rows[0].body, rows[0].external_id) == (
             'in', 'Hola, quisiera una cita', 'wamid.AAA')
+    thread = await client.get(f'/api/whatsapp/conversations/{rows[0].conversation_id}',
+                              headers={'Authorization': 'Bearer sup'})
+    assert thread.json()['cloud'] == cloud_api.ready()
+    assert thread.json()['cloud']['send_via'] == 'cloud'
     listed = (await client.get('/api/crm/conversations', headers={'Authorization': 'Bearer sup'})).json()
     assert listed['items'] == []
     item = (await client.get(f'/api/crm/conversations/{rows[0].conversation_id}',

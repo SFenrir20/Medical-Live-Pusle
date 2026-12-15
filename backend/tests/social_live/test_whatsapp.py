@@ -151,7 +151,9 @@ async def test_marketing_head_claims_and_replies_without_reassignment(env, peopl
     payload = {'request_id': str(uuid4()), 'text': 'Hola, ¿en qué te ayudo?'}
     assert (await client.post(url + '/claim', headers=auth('ger'))).status_code == 403
     assert (await client.post(url + '/messages', headers=headers, json=payload)).status_code == 409
-    assert (await client.post(url + '/claim', headers=headers)).status_code == 200
+    claimed = await client.post(url + '/claim', headers=headers)
+    assert claimed.status_code == 200
+    assert (claimed.json()['id'], claimed.json()['advisor_id']) == (cid, 'jefa')
     result = await client.post(url + '/messages', headers=headers, json=payload)
     assert result.status_code == 202 and result.json()['status'] == 'queued'
     result = await client.patch(f'/api/crm/conversations/{cid}', headers=headers, json={'stage': 'contacted'})

@@ -1,3 +1,4 @@
+import { useContactDetail } from "./useContactDetail";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, ChevronDown, X } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
@@ -20,7 +21,7 @@ import { ChatThread } from "./ChatThread";
 import { ContactPanel } from "./ContactPanel";
 import { ConversationList } from "./ConversationList";
 import { fullDate } from "./format";
-import { pollVisible } from "./polling";
+import { awaitingReceipt, pollVisible } from "./polling";
 
 const STATES: Record<string, string> = {
   connected: "Conectado",
@@ -64,7 +65,9 @@ export function ChatsPage() {
   const [search, setSearch] = useState("");
   const [offset, setOffset] = useState(0);
   const [selected, setSelected] = useState<number | null>(null);
-  const [detail, setDetail] = useState<CrmDetail | null>(null);
+  const { detail, setDetail, detailError, setDetailError, contact: current, take } = useContactDetail(
+    mayRead ? selected : null, items.find((c) => c.id === selected) ?? null,
+  );
   const [thread, setThread] = useState<Thread | null>(null);
   const [before, setBefore] = useState<number | null>(null);
   const [replies, setReplies] = useState<QuickReply[]>([]);
@@ -77,6 +80,7 @@ export function ChatsPage() {
   const request = useRef<{ id: string; text: string; conversation: number; file?: File } | null>(
     null,
   );
+  const sentRevision = useRef(0);
   const selectedRef = useRef(selected);
   selectedRef.current = selected;
   const seenFor = useRef<number | null>(null);
@@ -150,8 +154,8 @@ export function ChatsPage() {
   useEffect(() => {
     if (!mayRead) return;
     return pollVisible(refreshList, 4000, (e) => setError(problem(e)), 100, {
-      wants: () => true,
-      gap: 1500,
+      wants: (event) => event.k !== "s",
+      gap: 4000,
     });
   }, [mayRead, refreshList]);
 
@@ -182,20 +186,18 @@ export function ChatsPage() {
       10000,
       () => undefined,
       0,
-      { wants: (event) => event.k !== "p", gap: 2000 },
+      { wants: (event) => event.k === "m" || event.k === "r", gap: 8000 },
     );
   }, [mayRead, selected]);
 
+  const confirming = !before && awaitingReceipt(thread?.messages);
   useEffect(() => {
     if (!mayRead || !selected) return;
     return pollVisible(
       async (signal) => {
-        const [crm, messages] = await Promise.all([
-          chatApi.detail(selected, signal),
-          chatApi.thread(selected, before, signal),
-        ]);
-        if (signal.aborted || selectedRef.current !== selected) return;
-        setDetail((old) => (old && same(old, crm) ? old : crm));
+        const revision = sentRevision.current;
+        const messages = await chatApi.thread(selected, before, signal);
+        if (signal.aborted || revision !== sentRevision.current || selectedRef.current !== selected) return;
         setThread((old) => {
           if (!old) return messages;
           const kept = keepUnchanged(old.messages, messages.messages);
@@ -207,11 +209,11 @@ export function ChatsPage() {
         });
       },
       3000,
-      (e) => setError(problem(e)),
-      0,
-      { wants: (event) => event.c === selected, gap: 250 },
+      (e) => setError(problem(e, "No se pudieron cargar los mensajes. Reintentando…")),
+      confirming ? 2000 : 0,
+      { confirming, wants: (event) => event.c === selected, gap: 250 },
     );
-  }, [mayRead, selected, before]);
+  }, [mayRead, selected, before, confirming]);
 
   // Opening one of your own unread conversations marks it reviewed here (no WhatsApp read receipt).
   useEffect(() => {
@@ -280,6 +282,7 @@ export function ChatsPage() {
         ? await chatApi.sendImage(id, requestId, text, file)
         : await chatApi.send(id, requestId, text);
       if (selectedRef.current === id) {
+        sentRevision.current++;
         setThread((old) =>
           old
             ? { ...old, messages: [...old.messages.filter((m) => m.id !== message.id), message] }
@@ -305,6 +308,7 @@ export function ChatsPage() {
     try {
       const message = await chatApi.sendTemplate(id, crypto.randomUUID(), templateId, variables);
       if (selectedRef.current === id) {
+        sentRevision.current++;
         setThread((old) =>
           old
             ? { ...old, messages: [...old.messages.filter((m) => m.id !== message.id), message] }
@@ -348,13 +352,7 @@ export function ChatsPage() {
       onRename={(name) => id && void act(() => chatApi.patch(id, { name }))}
       onTags={(tags) => id && void act(() => chatApi.patch(id, { tags }))}
       onAssign={(advisor) => id && void act(() => chatApi.assign(id, advisor))}
-      onClaim={() =>
-        id &&
-        void act(async () => {
-          await chatApi.claim(id);
-          return chatApi.detail(id);
-        })
-      }
+      onClaim={() => void act(take)}
       onAddNote={(text) => (id ? act(() => chatApi.addNote(id, text)) : Promise.resolve(false))}
       onDeleteNote={(note) => void act(() => chatApi.deleteNote(note))}
       onCancelScheduled={(item) => void act(() => chatApi.cancelScheduled(item))}
@@ -393,7 +391,6 @@ export function ChatsPage() {
     notices.push(`Hay ${status.pending_events} eventos guardados esperando sincronización.`);
   if (status.detail) notices.push(status.detail);
   const healthy = status.state === "connected" && notices.length === 0;
-  const current = items.find((c) => c.id === selected) ?? null;
 
   return (
     <div className="flex h-dvh flex-col bg-canvas text-ink">
@@ -451,13 +448,13 @@ export function ChatsPage() {
             </div>
           )}
         </div>
-        {error && (
+        {(error || detailError) && (
           <p
             role="alert"
             className="flex items-start justify-between gap-3 rounded-xl bg-red-50 p-3 text-sm text-red-800"
           >
-            {error}
-            <button type="button" onClick={() => setError("")} aria-label="Cerrar aviso">
+            {error || detailError}
+            <button type="button" onClick={() => error ? setError("") : setDetailError("")} aria-label="Cerrar aviso">
               <X size={14} />
             </button>
           </p>
@@ -544,13 +541,7 @@ export function ChatsPage() {
               }}
               onFicha={() => setFicha(true)}
               scheduleSignal={scheduleSignal}
-              onClaim={() =>
-                id &&
-                void act(async () => {
-                  await chatApi.claim(id);
-                  return chatApi.detail(id);
-                })
-              }
+              onClaim={() => void act(take)}
               onStage={(stage) => id && void act(() => chatApi.patch(id, { stage }))}
               onResult={(result) => id && void act(() => chatApi.patch(id, { result }))}
               onArchive={() =>

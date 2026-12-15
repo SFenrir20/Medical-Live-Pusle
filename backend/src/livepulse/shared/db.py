@@ -7,8 +7,9 @@ from sqlalchemy.orm import DeclarativeBase
 
 from .config import settings
 
-# Every open request holds one connection; the API serves several people polling at once.
-engine = create_async_engine(settings.database_url, pool_pre_ping=True, pool_size=10, max_overflow=20)
+# Per process: the API runs 3 processes and the worker 1, so (5 + 10) x 4 = 60 connections at most,
+# well under PostgreSQL's 100.
+engine = create_async_engine(settings.database_url, pool_pre_ping=True, pool_size=5, max_overflow=10)
 SessionLocal = async_sessionmaker(engine, expire_on_commit=False)
 
 SLOW_SQL_S = 0.5

@@ -116,6 +116,7 @@ export type Appearance = {
   source: string | null;
 };
 export type Thread = {
+  cloud?: WaStatus["cloud"];
   id: number;
   advisor_id: string | null;
   messages: Message[];
@@ -239,7 +240,7 @@ export const chatApi = {
       )
     ).data,
   openPhone: (phone: string) => call<{ id: number }>("post", "/whatsapp/conversations", { phone }),
-  claim: (id: number) => call("post", `/whatsapp/conversations/${id}/claim`),
+  claim: (id: number) => call<{ id: number; advisor_id: string }>("post", `/whatsapp/conversations/${id}/claim`),
   seen: (id: number) => call("post", `/whatsapp/conversations/${id}/seen`),
   thread: (id: number, before: number | null, signal?: AbortSignal) =>
     get<Thread>(`/whatsapp/conversations/${id}`, before ? { before } : undefined, signal),
@@ -342,6 +343,12 @@ export function problem(
     const d = detail as { message?: string };
     if (d.message) return d.message;
   }
+  const { code, response } = (error ?? {}) as { code?: string; response?: { status?: number } };
+  if (code === "ECONNABORTED" || code === "ETIMEDOUT" || response?.status === 504)
+    return "El servidor tardó en responder. Comprueba el resultado antes de repetir la acción.";
+  if (code === "ERR_NETWORK") return "Se perdió la conexión con el servidor. Comprueba tu red.";
+  if (response && (response.status ?? 0) >= 500)
+    return "El servidor no pudo completar la solicitud. Comprueba el chat antes de reintentar.";
   return fallback;
 }
 

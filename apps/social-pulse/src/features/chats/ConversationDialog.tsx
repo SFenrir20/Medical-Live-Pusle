@@ -1,3 +1,4 @@
+import { useContactDetail } from "./useContactDetail";
 import { useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
@@ -14,7 +15,7 @@ import {
 } from "./api";
 import { ChatThread } from "./ChatThread";
 import { ContactPanel } from "./ContactPanel";
-import { pollVisible } from "./polling";
+import { awaitingReceipt, pollVisible } from "./polling";
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -36,7 +37,7 @@ export function ConversationDialog({
   const maySend = permissions.includes("wa:send");
   const mayAssign = permissions.includes("contacts:assign_any");
 
-  const [detail, setDetail] = useState<CrmDetail | null>(null);
+  const { detail, setDetail, detailError, setDetailError, contact, take } = useContactDetail(conversationId, item);
   const [thread, setThread] = useState<Thread | null>(null);
   const [before, setBefore] = useState<number | null>(null);
   const [status, setStatus] = useState<WaStatus>({ state: "connecting" });
@@ -44,7 +45,6 @@ export function ConversationDialog({
   const [team, setTeam] = useState<TeamMember[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [detailError, setDetailError] = useState("");
   const [threadError, setThreadError] = useState("");
   const warning = error || threadError || detailError;
   const dismiss = error ? setError : threadError ? setThreadError : setDetailError;
@@ -60,6 +60,7 @@ export function ConversationDialog({
     return () => document.removeEventListener("keydown", key);
   }, [onClose]);
 
+  const confirming = !before && awaitingReceipt(thread?.messages);
   useEffect(
     () =>
       pollVisible(
@@ -72,26 +73,10 @@ export function ConversationDialog({
         },
         3000,
         (e) => setThreadError(problem(e, "No se pudieron cargar los mensajes. Reintentando…")),
-        0,
-        { wants: (event) => event.c === conversationId, gap: 250 },
+        confirming ? 2000 : 0,
+        { confirming, wants: (event) => event.c === conversationId, gap: 250 },
       ),
-    [conversationId, before],
-  );
-  useEffect(
-    () =>
-      pollVisible(
-        async (signal) => {
-          const crm = await chatApi.detail(conversationId, signal);
-          if (signal.aborted) return;
-          setDetailError("");
-          setDetail((old) => (old && same(old, crm) ? old : crm));
-        },
-        6000,
-        (e) => setDetailError(problem(e, "No se pudo actualizar la ficha. Reintentando…")),
-        0,
-        { wants: (event) => event.c === conversationId, gap: 500 },
-      ),
-    [conversationId],
+    [conversationId, before, confirming],
   );
   useEffect(
     () =>
@@ -149,11 +134,7 @@ export function ConversationDialog({
     }
   };
   const id = conversationId;
-  const claim = () =>
-    void act(async () => {
-      await chatApi.claim(id);
-      return chatApi.detail(id);
-    });
+  const claim = () => void act(take);
 
   const send = async (text: string, file?: File): Promise<boolean> => {
     if (!request.current || request.current.text !== text || request.current.file !== file)
@@ -271,7 +252,7 @@ export function ConversationDialog({
         <div className="grid min-h-0 flex-1 grid-cols-1 min-[56rem]:grid-cols-[minmax(0,1fr)_300px] [&>section]:min-h-0">
           <ChatThread
             key={conversationId}
-            item={item}
+            item={contact}
             detail={detail}
             thread={thread}
             status={status}

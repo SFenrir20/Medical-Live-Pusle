@@ -382,12 +382,12 @@ export function ChatThread({
     );
 
   const own = head.is_mine;
-  const loaded = !!detail;
   const isWhatsapp = !head.channel || head.channel === "whatsapp";
   // With the official API as the sender, the linked device (and its state) no longer matters.
-  const cloudMode = isWhatsapp && status.cloud?.send_via === "cloud";
+  const cloud = status.cloud ?? thread?.cloud;
+  const cloudMode = isWhatsapp && cloud?.send_via === "cloud";
   const connected = cloudMode
-    ? !!status.cloud?.configured
+    ? !!cloud?.configured
     : status.state === "connected" && status.sync_ok !== false;
   const platformReady = isWhatsapp || !!status.dm?.[head.channel as "messenger" | "instagram"];
   // Meta only lets a page answer within 24 hours of the person's last message.
@@ -396,8 +396,8 @@ export function ChatThread({
     !!thread && (!isWhatsapp || cloudMode) &&
     (!lastIn || Date.now() - new Date(lastIn.at).getTime() > 24 * 3600 * 1000);
   const answerable = !!thread && platformReady && !windowClosed;
-  const canWrite = canSend && own && loaded && answerable && (!isWhatsapp || connected);
-  const canTemplate = canSend && own && loaded && cloudMode && connected && !!onTemplate;
+  const canWrite = canSend && own && answerable && (!isWhatsapp || connected);
+  const canTemplate = canSend && own && !!thread && cloudMode && connected && !!onTemplate;
   const stage = stageOf(head.stage);
   const fill = (text: string) =>
     text.replace(
@@ -499,7 +499,7 @@ export function ChatThread({
           <button
             type="button"
             onClick={onClaim}
-            disabled={busy || !loaded}
+            disabled={busy}
             className="rounded-xl bg-primary px-4 py-2 text-sm font-bold text-white disabled:opacity-50"
           >
             Tomar contacto
