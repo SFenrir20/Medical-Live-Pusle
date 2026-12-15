@@ -12,6 +12,7 @@ from sqlalchemy import select
 
 from livepulse.modules.automation import broadcasts as sender
 from livepulse.modules.chat.models import ChatChannel, ChatConversation, ChatMessage, OptOut
+from livepulse.modules.crm.models import AutoLog
 from livepulse.modules.whatsapp import cloud_api, service
 from livepulse.modules.whatsapp.models import WaTemplate
 from livepulse.shared import auth as clerk
@@ -604,3 +605,34 @@ async def test_a_person_with_a_whatsapp_username_becomes_a_chat_and_can_be_answe
     refused = await client.post(f'{WA}/conversations/{row.id}/template', headers=auth('sup'),
                                 json={'request_id': str(uuid4()), 'template_id': '102', 'variables': ['Rosa']})
     assert refused.status_code == 409 and meta.templates == []
+
+
+@pytest.mark.parametrize('stage', ['new', 'contacted'])
+async def test_short_confirmation_moves_on_cloud_send_without_receipt(env, cloud, meta, stage):
+    client, factory = env
+    await hear(factory)
+    cid = await chat(client)
+    async with factory() as session, session.begin():
+        conversation = await session.get(ChatConversation, cid)
+        conversation.stage = stage
+        conversation.appointment_label = 'Horario registrado'
+    body = ('Perfecto 👌 Cita agendada, te esperamos ✅\n\n'
+            'También te escribirán a WhatsApp para enviarte los datos de tu cita 😊✌️')
+    for incomplete in ('¿Cita agendada, te esperamos?', 'No hay cita agendada', 'Cita agendada, te esperamos si confirmas'):
+        await text(client, cid, incomplete)
+    async with factory() as session:
+        assert (await session.get(ChatConversation, cid)).stage == stage
+    meta.error = cloud_api.CloudError('Prueba', definitive=True)
+    await text(client, cid, body)
+    async with factory() as session:
+        assert (await session.get(ChatConversation, cid)).stage == stage
+    meta.error = None
+    for _ in range(2):
+        result = await text(client, cid, body)
+        assert result.json()['status'] == 'sent'
+    async with factory() as session:
+        current = await session.get(ChatConversation, cid)
+        assert current.stage == 'qualified' and 'Cita agendada' in current.tags
+        assert current.advisor_id == 'ana' and current.site_id is None
+        assert current.appointment_label == 'Horario registrado' and current.appointment_at is None
+        assert (await session.scalars(select(AutoLog))).one().conversation_id == cid

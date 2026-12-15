@@ -108,6 +108,16 @@ def parse_day(text: str, today: date) -> date | None:
         return None
 
 
+def short_confirmation(text: str) -> bool:
+    """The centre's short confirmation, without the fields needed to route a patient."""
+    if '?' in text or '¿' in text:
+        return False
+    return bool(re.fullmatch(
+        r'(?:perfecto )?cita agendada te esperamos'
+        r'(?: tambien te escribiran a whatsapp para enviarte los datos de tu cita)?',
+        plain(text)))
+
+
 def parse_appointment(text: str, today: date) -> Appointment | None:
     fields = {}
     for name, value in LABEL.findall(unformatted(text or '')):

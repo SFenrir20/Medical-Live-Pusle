@@ -9,7 +9,7 @@ from ..social_live.security import require_scope
 from ..whatsapp import api as wa_api
 from . import autopipeline, sites
 from .api import iso, perms, reader
-from .appointments import parse_appointment, starts_at
+from .appointments import parse_appointment, short_confirmation, starts_at
 from .models import AutoLog
 
 router = APIRouter(prefix='/api/crm/automation', tags=['crm-automation'])
@@ -57,6 +57,8 @@ async def preview(body: Sample, who=Depends(tester), session=Depends(get_session
     """What the rule would understand from a message, without changing anything."""
     appointment = parse_appointment(body.text, utcnow().astimezone(autopipeline.LIMA).date())
     if appointment is None:
+        if short_confirmation(body.text):
+            return {'is_appointment': True, 'short': True}
         return {'is_appointment': False}
     site = await sites.match_site(session, appointment.site_text)
     when = starts_at(appointment, autopipeline.LIMA)
