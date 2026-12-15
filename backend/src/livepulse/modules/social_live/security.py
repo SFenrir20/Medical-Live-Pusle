@@ -12,6 +12,7 @@ An unset token is disabled. People can never obtain `ingest`.
 import hmac
 
 from fastapi import Header, HTTPException
+from starlette.concurrency import run_in_threadpool
 
 from ...shared import auth as clerk
 from ...shared.config import settings
@@ -46,7 +47,8 @@ def require_scope(*scopes: str):
         if not clerk.clerk_configured():
             raise HTTPException(401, 'Token de servicio inválido.',
                                 headers={'WWW-Authenticate': 'Bearer'})
-        person = clerk.verify_token(token)  # 401/503 if the session is not valid
+        # Key refresh and Clerk role lookup can perform blocking HTTP requests.
+        person = await run_in_threadpool(clerk.verify_token, token)
         role = role_for(person['id'], person.get('role'))
         if role is None:
             raise HTTPException(403, 'Tu usuario no tiene un rol asignado en Clerk.')

@@ -141,8 +141,10 @@ async def deliver(factory, message_id: int) -> str | None:
         message = await session.get(ChatMessage, message_id, with_for_update=True)
         await settle(session, message, wamid, failure)
         status = message.status
-    if meta_ms >= 1000:
-        log.info('Slow queued WhatsApp send status=%s meta_ms=%.0f', status, meta_ms)
+    total_ms = (perf_counter() - started) * 1000
+    if total_ms >= 500:
+        log.info('Slow queued WhatsApp send status=%s meta_ms=%.0f finalize_ms=%.0f',
+                 status, meta_ms, total_ms - meta_ms)
     return status
 
 

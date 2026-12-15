@@ -1,7 +1,9 @@
 import base64
 import io
+import logging
 import re
 import warnings
+from time import perf_counter
 from typing import Annotated, Literal
 from urllib.parse import quote
 from uuid import UUID, uuid4
@@ -276,10 +278,17 @@ class Outgoing(BaseModel):
     text: str = Field(min_length=1, max_length=4000)
 
 
+async def perf_counter_start():
+    return perf_counter()
+
+
 @router.post('/conversations/{conversation_id}/messages', status_code=202)
-async def send(conversation_id: int, body: Outgoing, background: BackgroundTasks, who=Depends(sender),
+async def send(conversation_id: int, body: Outgoing, background: BackgroundTasks,
+               started: Annotated[float, Depends(perf_counter_start)], who=Depends(sender),
                session=Depends(get_session)):
+    authorized = perf_counter()
     conversation, _ = await access(session, conversation_id, who, own=True)
+    accessed = perf_counter()
     if not body.text.strip():
         raise HTTPException(422, 'Escribe un mensaje.')
     if conversation.channel_id != service.CHANNEL:
@@ -288,6 +297,11 @@ async def send(conversation_id: int, body: Outgoing, background: BackgroundTasks
     if cloud_api.sending_via_cloud():
         message = await cloud_send.send(session, conversation, who['user_id'], str(body.request_id),
                                         text=body.text.strip(), background=background)
+        saved = perf_counter()
+        if saved - started >= 0.5:
+            logging.getLogger(__name__).info(
+                'Slow WhatsApp enqueue auth_ms=%.0f access_ms=%.0f save_ms=%.0f',
+                (authorized - started) * 1000, (accessed - authorized) * 1000, (saved - accessed) * 1000)
         return message_item(message)
     message = await service.queue_message(session, conversation, who['user_id'], str(body.request_id), body.text.strip())
     await session.commit()

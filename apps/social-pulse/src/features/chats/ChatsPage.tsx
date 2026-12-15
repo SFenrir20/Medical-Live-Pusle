@@ -87,6 +87,7 @@ export function ChatsPage() {
 
   const choose = useCallback((id: number) => {
     setSelected(id);
+    setBusy(false);
     setDetail(null);
     setThread(null);
     setBefore(null);
@@ -258,16 +259,22 @@ export function ChatsPage() {
 
   const send = async (text: string, file?: File): Promise<boolean> => {
     if (!id) return false;
-    if (
-      !request.current ||
-      request.current.text !== text ||
-      request.current.conversation !== id ||
-      request.current.file !== file
-    )
-      request.current = { id: crypto.randomUUID(), text, conversation: id, file };
-    const requestId = request.current.id;
-    setBusy(true);
-    setError("");
+    // A previously selected chat can still be draining its own replies.
+    let requestId: string;
+    if (selectedRef.current === id) {
+      if (
+        !request.current ||
+        request.current.text !== text ||
+        request.current.conversation !== id ||
+        request.current.file !== file
+      )
+        request.current = { id: crypto.randomUUID(), text, conversation: id, file };
+      requestId = request.current.id;
+      setBusy(true);
+      setError("");
+    } else {
+      requestId = crypto.randomUUID();
+    }
     try {
       const message = file
         ? await chatApi.sendImage(id, requestId, text, file)
@@ -284,10 +291,10 @@ export function ChatsPage() {
       void refreshList().catch(() => undefined);
       return true;
     } catch (e) {
-      setError(problem(e));
+      if (selectedRef.current === id) setError(problem(e));
       return false;
     } finally {
-      setBusy(false);
+      if (selectedRef.current === id) setBusy(false);
     }
   };
 
