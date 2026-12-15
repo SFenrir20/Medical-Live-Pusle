@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Bell, BellRing, UserPlus } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
+import { ConversationDialog } from "@/features/chats/ConversationDialog";
 import { Avatar } from "@/features/chats/ConversationList";
 import { CHANNEL_LABEL, ago, displayName, previewOf } from "@/features/chats/format";
 import { useNotifications } from "./useNotifications";
@@ -31,6 +32,8 @@ export function NotificationBell() {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const [blocked, setBlocked] = useState(false);
+  // The chat opens right here, over the page you are on: no reload, nothing lost.
+  const [chatId, setChatId] = useState<number | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -77,12 +80,12 @@ export function NotificationBell() {
             <h3 className="text-sm font-bold">Notificaciones</h3>
             <span className="flex gap-3">
               {unseen > 0 && (
-                <button type="button" onClick={markSeen} className="text-xs font-bold text-primary">
+                <button type="button" onClick={markSeen} className="whitespace-nowrap text-xs font-bold text-primary">
                   Marcar como vistas
                 </button>
               )}
               {items.length > 0 && (
-                <button type="button" onClick={clear} className="text-xs font-bold text-muted hover:text-ink">
+                <button type="button" onClick={clear} className="whitespace-nowrap text-xs font-bold text-muted hover:text-ink">
                   Borrar todo
                 </button>
               )}
@@ -91,10 +94,14 @@ export function NotificationBell() {
           <ul className="max-h-80 divide-y divide-slate-100 overflow-y-auto">
             {items.map((n) => (
               <li key={n.id}>
-                <a
-                  href={`/embudos?conversation=${n.conversation_id}`}
-                  onClick={() => dismiss(n.id)}
-                  className={`flex items-center gap-3 px-4 py-3 hover:bg-slate-50 ${n.id > seen ? "bg-primary-soft/40" : ""}`}
+                <button
+                  type="button"
+                  onClick={() => {
+                    dismiss(n.id);
+                    setOpen(false);
+                    setChatId(n.conversation_id);
+                  }}
+                  className={`flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-slate-50 ${n.id > seen ? "bg-primary-soft/40" : ""}`}
                 >
                   <Avatar name={n.name} phone={n.phone} channel={n.channel} src={n.avatar} size="size-9" />
                   <span className="min-w-0 flex-1">
@@ -116,7 +123,7 @@ export function NotificationBell() {
                     </span>
                   </span>
                   <span className="shrink-0 text-[11px] text-muted">{ago(n.at)}</span>
-                </a>
+                </button>
               </li>
             ))}
             {!items.length && (
@@ -135,6 +142,15 @@ export function NotificationBell() {
             )}
           </div>
         </div>
+      )}
+      {chatId !== null && (
+        <ConversationDialog
+          key={chatId}
+          conversationId={chatId}
+          item={null}
+          onClose={() => setChatId(null)}
+          onChanged={() => undefined}
+        />
       )}
     </div>
   );

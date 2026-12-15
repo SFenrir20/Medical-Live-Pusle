@@ -145,6 +145,16 @@ export function PipelinesPage() {
   const [over, setOver] = useState<number | null>(null);
   const [loadingMore, setLoadingMore] = useState<number | null>(null);
   const [chat, setChat] = useState<{ id: number; item: ConversationItem | null } | null>(null);
+  // A link like /embudos?conversation=123 (from Contactos) opens that chat on arrival.
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const wanted = Number(params.get("conversation"));
+    if (!Number.isInteger(wanted) || wanted <= 0) return;
+    setChat({ id: wanted, item: null });
+    params.delete("conversation");
+    const rest = params.toString();
+    window.history.replaceState(null, "", window.location.pathname + (rest ? `?${rest}` : ""));
+  }, []);
   const filterKey = JSON.stringify([q, mine, channel, activity]);
   const activeFilters = useRef(filterKey);
   activeFilters.current = filterKey;

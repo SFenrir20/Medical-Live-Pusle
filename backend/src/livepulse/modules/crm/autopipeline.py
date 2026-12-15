@@ -16,14 +16,15 @@ from sqlalchemy import select
 
 from ..analytics.models import UserRole
 from ..chat import hooks
-from ..chat.models import ChatConversation
+from ..chat.models import ChatConversation, ChatMessage
+from ..chat.sender import WHATSAPP, active_sender
 from ..chat.service import utcnow
 from ..social_live import contacts as workflow
-from ..social_live.models import PhoneRegistry
+from ..social_live.models import ContactAudit, PhoneRegistry
 from ..social_live.service import audit
 from . import funnels, sites
 from .appointments import parse_appointment, short_confirmation, starts_at
-from .models import AutoLog, PipelineCard
+from .models import AutoLog, PipelineCard, PipelineEvent
 
 log = logging.getLogger(__name__)
 LIMA = timezone(timedelta(hours=-5))
@@ -158,6 +159,58 @@ async def on_outbound(session, conversation, message) -> None:
 
     session.add(AutoLog(conversation_id=conversation.id, message_id=message.id, kind='appointment',
                         summary=summary[:300], before=before, created_at=utcnow()))
+
+
+async def backfill_batch(factory, cursor=0, limit=100):
+    """Scan older confirmations once per worker startup, without replaying sends or other hooks."""
+    eligible = (
+        ChatMessage.direction == 'out', ChatMessage.author_kind == 'agent',
+        ChatMessage.broadcast_id.is_(None), ChatMessage.flow_run_id.is_(None),
+        ChatMessage.status.in_(SENT), ChatMessage.body.ilike('%agendada%'),
+    )
+    line = active_sender()
+    async with factory() as session:
+        rows = (await session.execute(select(ChatMessage.id, ChatMessage.body)
+            .join(ChatConversation).where(*eligible, ChatMessage.id < cursor if cursor else True,
+                ChatConversation.channel_id == WHATSAPP, ChatConversation.sender_key == line,
+                ChatConversation.archived.is_(False))
+            .order_by(ChatMessage.id.desc()).limit(limit))).all()
+    moved = 0
+    for mid, body in rows:
+        if not short_confirmation(body):
+            continue
+        async with factory() as session, session.begin():
+            message = await session.scalar(select(ChatMessage).where(
+                ChatMessage.id == mid, *eligible).with_for_update())
+            if not message or not short_confirmation(message.body):
+                continue
+            chat = await session.get(ChatConversation, message.conversation_id, with_for_update=True)
+            if not chat or chat.archived or chat.sender_key != line or chat.channel_id != WHATSAPP:
+                continue
+            registry = await registry_of(session, chat)
+            if stage_of(chat, registry) not in ('new', 'contacted'):
+                continue
+            sent = message.sent_at or message.created_at
+            # A later manual decision or an undone appointment takes precedence over history.
+            if await session.scalar(select(AutoLog.id).where(
+                    AutoLog.conversation_id == chat.id, AutoLog.kind == 'appointment',
+                    (AutoLog.message_id == mid) | (AutoLog.created_at >= sent) | (AutoLog.undone_at >= sent))):
+                continue
+            if await session.scalar(select(PipelineEvent.id).join(funnels.Pipeline).where(
+                    PipelineEvent.conversation_id == chat.id, funnels.Pipeline.key == funnels.DEFAULT_KEY,
+                    PipelineEvent.at >= sent)):
+                continue
+            if registry and await session.scalar(select(PhoneRegistry.id).where(
+                    PhoneRegistry.id == registry.id, PhoneRegistry.first_captured_at > sent)):
+                continue
+            if registry and await session.scalar(select(ContactAudit.id).where(
+                    ContactAudit.registry_id == registry.id, ContactAudit.action == 'status',
+                    ContactAudit.created_at >= sent,
+                    (ContactAudit.value != 'contacted') | (ContactAudit.previous != 'new'))):
+                continue
+            await on_outbound(session, chat, message)
+            moved += 1
+    return (rows[-1].id if len(rows) == limit else None), moved
 
 
 async def site_advisors(session, site_id: int) -> set[str]:
