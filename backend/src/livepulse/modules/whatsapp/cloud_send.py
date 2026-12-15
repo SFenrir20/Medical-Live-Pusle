@@ -1,19 +1,31 @@
 """Agents answering through the WhatsApp Cloud API: free text inside Meta's 24-hour window, approved
 templates outside it, and keeping the templates of the account in step with Meta.
 
-A message is saved first ("sending") and only then sent, so a retry with the same request id never sends
-twice. Meta's answer confirms it; delivery and read arrive later by webhook (see cloud.py)."""
+A message is saved first and only then sent, so a retry with the same request id never sends twice.
+Free text is QUEUED: the agent gets the message back at once and `deliver` talks to Meta right after
+the answer (a background task), so nobody waits for Meta on screen. If the server stops in between, the
+worker (`recover`) sends what is still queued, and marks as "sin confirmar" what was half sent (never
+resent: Meta has no idempotency key, a second try could arrive twice). Templates are still sent inline.
+Delivery and read arrive later by webhook (see cloud.py)."""
+import logging
 from datetime import timedelta
+from time import perf_counter
 
 from fastapi import HTTPException
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from ..chat.models import ChatMessage, OptOut
+from ..chat.models import ChatConversation, ChatMessage, OptOut
+from ..chat.sender import active_sender
 from ..chat.service import aware
 from . import cloud_api, service
 from .models import WaTemplate
 
+log = logging.getLogger(__name__)
 WINDOW = timedelta(hours=24)
+QUEUED_GRACE = timedelta(seconds=15)      # the background task normally sends long before this
+SENDING_LIMIT = timedelta(minutes=2)      # past this, a half-done send is reported, never repeated
+UNCONFIRMED = 'No se confirmó el envío. Revisa WhatsApp antes de volver a enviarlo.'
 
 
 def window_open(conversation) -> bool:
@@ -29,9 +41,16 @@ def check_can_send(conversation, *, template: bool) -> None:
                                  'puede enviar una plantilla aprobada.')
 
 
+def factory_of(session):
+    """A session maker on the same database as the request, for work done after the answer."""
+    return async_sessionmaker(session.bind, expire_on_commit=False)
+
+
 async def send(session, conversation, actor: str, request_id: str, *, text: str | None = None,
-               template: dict | None = None) -> ChatMessage:
-    """`template` = {'name', 'language', 'variables': [...], 'body': rendered text}."""
+               template: dict | None = None, background=None) -> ChatMessage:
+    """`template` = {'name', 'language', 'variables': [...], 'body': rendered text}. With `background`
+    (FastAPI's BackgroundTasks) free text is queued and sent right after the answer."""
+    started = perf_counter()
     shown = (template['body'] if template else text) or ''
     previous = await session.scalar(select(ChatMessage).where(ChatMessage.wa_request_id == request_id))
     if previous:
@@ -47,8 +66,10 @@ async def send(session, conversation, actor: str, request_id: str, *, text: str 
         raise HTTPException(409, 'La persona pidió no recibir mensajes.')
     phone, conversation_id = conversation.phone, conversation.id
     user_id = conversation.contact_ref if by_user_id else None
+    queued = background is not None and template is None
     message = ChatMessage(conversation_id=conversation_id, direction='out', author_kind='agent',
-                          author_id=actor, body=shown, status='sending', wa_request_id=request_id,
+                          author_id=actor, body=shown, status='queued' if queued else 'sending',
+                          wa_request_id=request_id,
                           template_preview=template.get('preview') if template else None,
                           created_at=service.now())
     session.add(message)
@@ -56,6 +77,10 @@ async def send(session, conversation, actor: str, request_id: str, *, text: str 
     conversation.last_message_at = service.now()
     await session.commit()                          # visible (and idempotent) before the network call
     message_id = message.id
+    if queued:
+        background.add_task(deliver, factory_of(session), message_id)
+        return message
+    posted = perf_counter()
     try:
         if template:
             wamid = await cloud_api.send_template(phone, template['name'], template['language'],
@@ -65,18 +90,87 @@ async def send(session, conversation, actor: str, request_id: str, *, text: str 
         failure = None
     except cloud_api.CloudError as exc:
         wamid, failure = None, exc
+    answered = perf_counter()
     message = await session.get(ChatMessage, message_id, with_for_update=True)
+    await settle(session, message, wamid, failure)
+    await session.commit()
+    elapsed = perf_counter() - started
+    if elapsed >= 1:
+        log.info('Slow WhatsApp send status=%s prepare_ms=%.0f meta_ms=%.0f finalize_ms=%.0f',
+                 message.status, (posted - started) * 1000, (answered - posted) * 1000,
+                 (started + elapsed - answered) * 1000)
+    return message
+
+
+async def settle(session, message, wamid, failure) -> None:
+    """Write Meta's answer on the message."""
+    if message.status in ('sent', 'delivered', 'read'):
+        return                                              # a receipt already said so
     if failure is not None:
         message.status = 'blocked' if failure.definitive else 'unknown'
         message.error = failure.message
-    else:
-        message.external_id, message.status, message.error = wamid, 'sent', None
-        message.sent_at = service.now()
-        await service.apply_receipt(session, message)       # a receipt may have arrived first
-        await service.after_send(session, message)
-    await session.commit()
-    await session.refresh(message)
-    return message
+        return
+    message.external_id, message.status, message.error = wamid, 'sent', None
+    message.sent_at = service.now()
+    await service.apply_receipt(session, message)           # a receipt may have arrived first
+    await service.after_send(session, message)
+
+
+async def deliver(factory, message_id: int) -> str | None:
+    """Send one queued text. Only the call that moves it from "queued" to "sending" sends it, so the
+    background task and the worker can never both send the same message."""
+    async with factory() as session, session.begin():
+        message = await session.get(ChatMessage, message_id, with_for_update=True)
+        if message is None or message.status != 'queued':
+            return None
+        conversation = await session.get(ChatConversation, message.conversation_id)
+        by_user_id = conversation.phone is None and bool(conversation.contact_ref)
+        phone, text = conversation.phone, message.body
+        user_id = conversation.contact_ref if by_user_id else None
+        message.status = 'sending'
+    started = perf_counter()
+    try:
+        wamid, failure = await cloud_api.send_text(phone, text, user_id=user_id), None
+    except cloud_api.CloudError as exc:
+        wamid, failure = None, exc
+    except Exception:                                       # unexpected: report, never resend
+        log.exception('Queued WhatsApp send failed unexpectedly')
+        wamid, failure = None, cloud_api.CloudError(UNCONFIRMED, definitive=False)
+    meta_ms = (perf_counter() - started) * 1000
+    async with factory() as session, session.begin():
+        message = await session.get(ChatMessage, message_id, with_for_update=True)
+        await settle(session, message, wamid, failure)
+        status = message.status
+    if meta_ms >= 1000:
+        log.info('Slow queued WhatsApp send status=%s meta_ms=%.0f', status, meta_ms)
+    return status
+
+
+async def recover(factory, now=None) -> int:
+    """Worker: send what stayed queued (the API restarted before its background task ran) and report
+    sends that never got Meta's answer."""
+    if not cloud_api.sending_via_cloud():
+        return 0
+    now = now or service.now()
+    mine = (ChatMessage.direction == 'out', ChatMessage.author_kind == 'agent',
+            ChatMessage.wa_request_id.is_not(None), ChatMessage.media_id.is_(None),
+            ChatConversation.channel_id == service.CHANNEL, ChatConversation.sender_key == active_sender())
+    async with factory() as session, session.begin():
+        stuck = (await session.scalars(select(ChatMessage).join(
+            ChatConversation, ChatConversation.id == ChatMessage.conversation_id).where(
+            *mine, ChatMessage.status == 'sending', ChatMessage.created_at < now - SENDING_LIMIT)
+            .limit(50).with_for_update(skip_locked=True))).all()
+        for message in stuck:
+            message.status, message.error = 'unknown', UNCONFIRMED
+        waiting = list((await session.scalars(select(ChatMessage.id).join(
+            ChatConversation, ChatConversation.id == ChatMessage.conversation_id).where(
+            *mine, ChatMessage.status == 'queued', ChatMessage.created_at < now - QUEUED_GRACE)
+            .order_by(ChatMessage.id).limit(20))).all())
+    sent = 0
+    for message_id in waiting:
+        if await deliver(factory, message_id):
+            sent += 1
+    return sent + len(stuck)
 
 
 async def sync_templates(session) -> dict:

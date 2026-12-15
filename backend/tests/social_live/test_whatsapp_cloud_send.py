@@ -4,6 +4,7 @@ import hashlib
 import hmac
 import json
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
@@ -13,7 +14,7 @@ from sqlalchemy import select
 from livepulse.modules.automation import broadcasts as sender
 from livepulse.modules.chat.models import ChatChannel, ChatConversation, ChatMessage, OptOut
 from livepulse.modules.crm.models import AutoLog
-from livepulse.modules.whatsapp import cloud_api, service
+from livepulse.modules.whatsapp import cloud_api, cloud_send, service
 from livepulse.modules.whatsapp.models import WaTemplate
 from livepulse.shared import auth as clerk
 from livepulse.shared.config import settings
@@ -103,8 +104,16 @@ async def chat(client, phone=PHONE, user='ana'):
 
 
 async def text(client, conversation, body='Claro', user='ana', request_id=None):
-    return await client.post(f'{WA}/conversations/{conversation}/messages', headers=auth(user),
-                             json={'request_id': request_id or str(uuid4()), 'text': body})
+    """Send, then read the message as stored: the answer itself says "queued" and Meta is called
+    right after it (a background task, already done when the test client returns)."""
+    answer = await client.post(f'{WA}/conversations/{conversation}/messages', headers=auth(user),
+                               json={'request_id': request_id or str(uuid4()), 'text': body})
+    if answer.status_code != 202:
+        return answer
+    assert answer.json()['status'] in ('queued', 'sent', 'delivered', 'read'), answer.text
+    thread = (await client.get(f'{WA}/conversations/{conversation}', headers=auth(user))).json()['messages']
+    stored = next(m for m in thread if m['id'] == answer.json()['id'])
+    return SimpleNamespace(status_code=202, text=answer.text, json=lambda: stored)
 
 
 async def sync(client):
@@ -405,7 +414,6 @@ async def test_settings_reads_the_number_used_to_send_from_meta(env, cloud, monk
 async def test_image_template_review_and_broadcast_header(env, cloud, monkeypatch):
     import base64
     import io
-    from types import SimpleNamespace
     from urllib.parse import urlsplit
 
     from PIL import Image
@@ -636,3 +644,95 @@ async def test_short_confirmation_moves_on_cloud_send_without_receipt(env, cloud
         assert current.advisor_id == 'ana' and current.site_id is None
         assert current.appointment_label == 'Horario registrado' and current.appointment_at is None
         assert (await session.scalars(select(AutoLog))).one().conversation_id == cid
+
+
+async def test_chat_cloud_status_does_not_wait_for_mirror(env, cloud, monkeypatch):
+    from livepulse.modules.whatsapp import gateway
+
+    async def unexpected(*args, **kwargs):
+        pytest.fail('Cloud chat should not contact the linked device')
+
+    monkeypatch.setattr(gateway, 'call', unexpected)
+    client, _ = env
+    response = await client.get(f'{WA}/status?chat_only=true', headers=auth('ana'))
+    assert response.json()['cloud']['configured']
+
+
+async def test_cloud_sends_share_client_until_shutdown(cloud, monkeypatch):
+    import httpx
+
+    clients = []
+    original = httpx.AsyncClient
+
+    def build(**options):
+        transport = httpx.MockTransport(lambda request: httpx.Response(200, json={'messages': [{'id': 'wamid.1'}]}))
+        clients.append(original(transport=transport, **options))
+        return clients[-1]
+
+    monkeypatch.setattr(httpx, 'AsyncClient', build)
+    async with cloud_api.sender_pool():
+        for body in ('Hola', 'Gracias'):
+            assert await cloud_api.send_text(PHONE, body) == 'wamid.1'
+        assert len(clients) == 1 and not clients[0].is_closed
+    assert clients[0].is_closed
+
+
+
+# ---- the send queue -------------------------------------------------------------------------------
+
+async def test_the_agent_gets_the_message_back_before_meta_answers(env, cloud, meta, monkeypatch):
+    client, factory = env
+    await hear(factory)
+    conversation = await chat(client)
+    order = []
+    original = cloud_api.send_text
+
+    async def slow(*args, **kwargs):
+        order.append('meta')
+        return await original(*args, **kwargs)
+
+    monkeypatch.setattr(cloud_api, 'send_text', slow)
+    answer = await client.post(f'{WA}/conversations/{conversation}/messages', headers=auth('ana'),
+                               json={'request_id': str(uuid4()), 'text': 'Hola'})
+    assert answer.status_code == 202 and answer.json()['status'] == 'queued'
+    assert order == ['meta']                      # Meta was called after the answer was built
+    async with factory() as session:
+        stored = await session.get(ChatMessage, answer.json()['id'])
+        assert stored.status == 'sent' and stored.external_id
+
+
+async def test_the_worker_sends_what_stayed_queued_and_never_resends_a_half_done_send(env, cloud, meta):
+    client, factory = env
+    await hear(factory)
+    conversation = await chat(client)
+    old = service.now() - timedelta(minutes=5)
+    async with factory() as session, session.begin():
+        for request_id, status in (('q-1', 'queued'), ('s-1', 'sending')):
+            session.add(ChatMessage(conversation_id=conversation, direction='out', author_kind='agent',
+                                    author_id='ana', body=f'texto {request_id}', status=status,
+                                    wa_request_id=request_id, created_at=old))
+    before = len(meta.texts)
+    assert await cloud_send.recover(factory) == 2
+    async with factory() as session:
+        rows = {m.wa_request_id: m for m in (await session.scalars(select(ChatMessage).where(
+            ChatMessage.wa_request_id.in_(('q-1', 's-1'))))).all()}
+    assert rows['q-1'].status == 'sent'
+    assert rows['s-1'].status == 'unknown' and 'Revisa WhatsApp' in rows['s-1'].error
+    assert meta.texts[before:] == [(PHONE, 'texto q-1')]                 # only the queued one went out
+    assert await cloud_send.recover(factory) == 0                         # nothing twice
+
+
+async def test_a_queued_message_is_sent_only_once_even_if_both_try(env, cloud, meta):
+    client, factory = env
+    await hear(factory)
+    conversation = await chat(client)
+    async with factory() as session, session.begin():
+        message = ChatMessage(conversation_id=conversation, direction='out', author_kind='agent',
+                              author_id='ana', body='una vez', status='queued', wa_request_id='once')
+        session.add(message)
+    async with factory() as session:
+        message_id = (await session.scalar(select(ChatMessage).where(ChatMessage.wa_request_id == 'once'))).id
+    before = len(meta.texts)
+    assert await cloud_send.deliver(factory, message_id) == 'sent'
+    assert await cloud_send.deliver(factory, message_id) is None
+    assert meta.texts[before:] == [(PHONE, 'una vez')]

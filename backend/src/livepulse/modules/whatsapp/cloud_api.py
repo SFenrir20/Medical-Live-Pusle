@@ -7,6 +7,7 @@ Two rules of Meta shape everything here:
 Meta reviews templates submitted by Social Pulse or WhatsApp Manager."""
 import logging
 import re
+from contextlib import asynccontextmanager, nullcontext
 from dataclasses import dataclass
 
 import httpx
@@ -82,12 +83,29 @@ def explain(status: int, body: dict | None) -> CloudError:
     return CloudError(text, definitive=True, code=code)
 
 
+_sender: httpx.AsyncClient | None = None
+
+
+@asynccontextmanager
+async def sender_pool():
+    """One pool per API process. Workers without this lifespan use a temporary client."""
+    global _sender
+    limits = httpx.Limits(max_connections=60, max_keepalive_connections=12, keepalive_expiry=60)
+    async with httpx.AsyncClient(timeout=SEND_TIMEOUT, limits=limits) as client:
+        _sender = client
+        try:
+            yield
+        finally:
+            _sender = None
+
+
 async def _post(path: str, payload: dict) -> dict:
     creds = credentials()
     if creds is None:
         raise CloudError('La API oficial de WhatsApp no está configurada en el servidor.', definitive=True)
     try:
-        async with httpx.AsyncClient(timeout=SEND_TIMEOUT) as client:
+        pool = nullcontext(_sender) if _sender is not None else httpx.AsyncClient(timeout=SEND_TIMEOUT)
+        async with pool as client:
             response = await client.post(url(path), json=payload,
                                          headers={'Authorization': f'Bearer {creds.token}'})
     except httpx.HTTPError:

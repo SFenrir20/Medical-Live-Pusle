@@ -102,6 +102,7 @@ async def fetch(session, attachment: ChatAttachment, kind: str) -> bool:
     if not attachment.url or attachment.attempts >= MAX_ATTEMPTS:
         return False
     attachment.attempts += 1
+    await session.commit()          # save the attempt and free the database connection while Meta answers
     found = await download(attachment.url, kind)
     if found is None:
         log.warning('Messenger/Instagram file not downloaded (kind=%s attempt=%s)', kind, attachment.attempts)

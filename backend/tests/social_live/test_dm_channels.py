@@ -355,3 +355,33 @@ async def test_an_instagram_delivery_for_another_account_says_so_in_the_log(env,
     lines = [r.getMessage() for r in caplog.records if 'delivery' in r.getMessage()]
     assert lines == ['instagram delivery not stored (entries=1 other_account=1 messaging=0 changes=0 stored=0)']
     assert not any(PERSON in r.getMessage() or PAGE in r.getMessage() for r in caplog.records)
+
+
+async def test_no_database_connection_is_held_while_a_file_downloads(env, meta, monkeypatch):
+    """A slow download from Meta must not keep a connection: with a few photos open the pool ran
+    out and sending messages stalled for everyone."""
+    from livepulse.modules.chat.models import ChatAttachment
+    from livepulse.modules.whatsapp import api as wa_api
+    from livepulse.modules.whatsapp import cloud_api
+
+    client, factory = env
+    assert (await send(client, 'page', inbound(text=None, attachments=photo()))).status_code == 200
+    async with factory() as session:
+        holding = []
+
+        async def slow(url, kind_or_limit, *_):
+            holding.append(session.in_transaction())
+            return ('image/jpeg', b'img')
+
+        monkeypatch.setattr(dm_media, 'download', slow)
+        monkeypatch.setattr(cloud_api, 'download_media', slow)
+        attachment = await session.scalar(select(ChatAttachment))
+        attachment.data, attachment.url = None, PHOTO
+        assert await dm_media.fetch(session, attachment, 'image')
+        message = await session.get(ChatMessage, attachment.message_id)
+        message.media_kind = 'image'
+        attachment.data, attachment.url = None, PHOTO
+        await session.commit()
+        await session.get(ChatMessage, message.id)          # a read is open again, as in the endpoint
+        assert await wa_api.cloud_file(session, message, 'image') == (b'img', 'image/jpeg')
+        assert holding == [False, False]

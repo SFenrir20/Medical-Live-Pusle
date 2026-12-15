@@ -226,7 +226,8 @@ export const chatApi = {
       signal,
     ),
   home: (signal?: AbortSignal) => get<HomeSummary>("/crm/home", undefined, signal),
-  status: (signal?: AbortSignal) => get<WaStatus>("/whatsapp/status", undefined, signal),
+  status: (signal?: AbortSignal, chatOnly = false) =>
+    get<WaStatus>("/whatsapp/status", chatOnly ? { chat_only: true } : undefined, signal),
   cloudSender: (signal?: AbortSignal) => get<{ phone: string }>("/whatsapp/cloud/sender", undefined, signal),
   connect: () => call<WaStatus>("post", "/whatsapp/connect"),
   recoverHistory: async (id: number, restart = false) =>
@@ -242,8 +243,8 @@ export const chatApi = {
   seen: (id: number) => call("post", `/whatsapp/conversations/${id}/seen`),
   thread: (id: number, before: number | null, signal?: AbortSignal) =>
     get<Thread>(`/whatsapp/conversations/${id}`, before ? { before } : undefined, signal),
-  send: (id: number, request_id: string, text: string) =>
-    call<Message>("post", `/whatsapp/conversations/${id}/messages`, { request_id, text }),
+  send: async (id: number, request_id: string, text: string) =>
+    (await apiClient.post<Message>(`/whatsapp/conversations/${id}/messages`, { request_id, text }, { timeout: 30000 })).data,
 
   /** The file of a message (image, voice note, audio, video, document, sticker). */
   media: async (id: number) =>
