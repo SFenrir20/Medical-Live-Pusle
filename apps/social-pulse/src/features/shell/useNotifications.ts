@@ -130,7 +130,7 @@ export function useNotifications(userId: string | undefined, enabled: boolean) {
       nudge = setTimeout(() => {
         nudge = undefined;
         void check();
-      }, 800);
+      }, 3000);
     });
     const wake = () => !document.hidden && void check();
     document.addEventListener("visibilitychange", wake);

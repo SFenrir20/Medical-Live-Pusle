@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { setImmediate } from "node:timers/promises";
 import {
+  awaitingReceipt,
   liveEmit,
   onLive,
   pollVisible,
@@ -108,4 +109,24 @@ test("a failed read retries at the normal interval even on a live stream", async
   assert.equal(calls, 2);
   await tick(t, 3000);
   assert.equal(calls, 2);
+});
+
+test("pending replies recheck without a live event and old clocks expire", async (t) => {
+  browser(t);
+  const now = Date.now();
+  const message = { at: new Date(now).toISOString(), direction: "out", status: "queued" };
+  assert.equal(awaitingReceipt([message], now), true);
+  assert.equal(awaitingReceipt([message], now + 60001), false);
+  assert.equal(awaitingReceipt([{ ...message, status: "read" }], now), false);
+  let calls = 0;
+  setLiveConnection(() => () => {});
+  setLiveConnected(true);
+  const stop = pollVisible(async () => void calls++, 3000, assert.fail, 2000, {
+    confirming: true,
+    wants: () => false,
+  });
+  await tick(t, 2000);
+  await tick(t, 3000);
+  assert.equal(calls, 2);
+  stop();
 });

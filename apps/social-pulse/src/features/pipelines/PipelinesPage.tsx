@@ -212,7 +212,7 @@ export function PipelinesPage() {
       15000,
       (e) => setListError(funnelProblem("actualizar la lista de embudos", e)),
       0,
-      { wants: (event) => event.k === "c" || event.k === "p", gap: 3000 },
+      { wants: (event) => event.k === "p", gap: 15000 },
     );
   }, [mayRead, loadFunnels]);
 
@@ -248,7 +248,8 @@ export function PipelinesPage() {
       8000,
       (e) => setBoardError(funnelProblem("actualizar las tarjetas", e)),
       0,
-      { wants: () => true, gap: 2000 },
+      // Receipts ("s": delivered/read) do not move cards; reload at most every 10 s.
+      { wants: (event) => event.k !== "s", gap: 10000 },
     );
   }, [mayRead, current, refresh]);
 

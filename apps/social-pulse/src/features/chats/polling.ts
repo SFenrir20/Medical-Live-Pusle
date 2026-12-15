@@ -3,7 +3,8 @@
 // the stream while someone listens, is services/live.ts and plugs itself in with `setLiveConnection`.
 
 /** What the server announces: only a kind and a conversation id, never content.
- *  m = message, c = conversation, p = funnel card, r = assignment, resync = reload everything,
+ *  m = new message, s = message status (sent/delivered/read), c = conversation, p = funnel card,
+ *  r = assignment, resync = reload everything,
  *  down = the stream stopped (poll normally again). */
 export type LiveEvent = { k: string; c?: number | null };
 type Listener = (event: LiveEvent) => void;
@@ -52,7 +53,19 @@ export function onLive(listener: Listener): () => void {
 /** With the real-time stream up, polling is only a safety net. */
 export const LIVE_SAFETY_NET = 60000;
 
+// A receipt notification can precede the POST response or be missed on reconnect.
+// Recheck recent sends only, never replay a POST or poll old clock icons indefinitely.
+export function awaitingReceipt(
+  messages: readonly { status: string; direction: string; at: string }[] = [],
+  now = Date.now(),
+) {
+  return messages.some((m) => m.direction === "out" &&
+    (m.status === "queued" || m.status === "sending") &&
+    Math.abs(now - Date.parse(m.at)) < 60000);
+}
+
 export type LiveOptions = {
+  confirming?: boolean;
   /** Which announcements concern this view ("resync" always does). */
   wants: (event: LiveEvent) => boolean;
   /** Wait this long after an announcement, so a burst (a broadcast) becomes one reload. */
@@ -75,7 +88,7 @@ export function pollVisible(
   let running = false;
   let catchUp = false;
   let nudge: ReturnType<typeof setTimeout> | undefined;
-  const every = () => (live && isLive() ? Math.max(interval, LIVE_SAFETY_NET) : interval);
+  const every = () => (live && !live.confirming && isLive() ? Math.max(interval, LIVE_SAFETY_NET) : interval);
 
   const poll = async () => {
     if (controller.signal.aborted) return;
