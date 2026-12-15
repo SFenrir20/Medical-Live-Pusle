@@ -73,6 +73,7 @@ async def send(session, conversation, actor: str, request_id: str, *, text: str 
         message.external_id, message.status, message.error = wamid, 'sent', None
         message.sent_at = service.now()
         await service.apply_receipt(session, message)       # a receipt may have arrived first
+        await service.after_send(session, message)
     await session.commit()
     await session.refresh(message)
     return message

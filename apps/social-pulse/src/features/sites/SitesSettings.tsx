@@ -21,6 +21,7 @@ type Advisor = {
 };
 type Preview = {
   is_appointment: boolean;
+  short?: boolean;
   patient?: string | null;
   site?: string | null;
   site_text?: string;
@@ -280,9 +281,11 @@ export function SitesSettings() {
         <p
           className={`mt-3 rounded-xl p-3 text-sm ${preview.is_appointment ? "bg-emerald-50 text-emerald-900" : "bg-amber-50 text-amber-900"}`}
         >
-          {preview.is_appointment
+          {preview.short
+            ? "Confirmación breve. Pasa de Nuevo o Contactado a Cita agendada y conserva su responsable, sede y horario."
+            : preview.is_appointment
             ? `Se entiende como cita · paciente ${preview.patient ?? "—"} · sede ${preview.site ?? `«${preview.site_text}» no reconocida`} · fecha ${preview.date ?? "no entendida"} · hora ${preview.hour ?? "no entendida"}`
-            : "No se reconoce como confirmación de cita: faltan Paciente/Fecha/Hora/Sede."}
+            : "Usa «Cita agendada, te esperamos» o incluye Fecha, Hora y Sede en líneas separadas."}
         </p>
       )}
     </section>

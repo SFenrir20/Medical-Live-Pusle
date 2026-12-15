@@ -22,7 +22,7 @@ from ..social_live import contacts as workflow
 from ..social_live.models import PhoneRegistry
 from ..social_live.service import audit
 from . import funnels, sites
-from .appointments import parse_appointment, starts_at
+from .appointments import parse_appointment, short_confirmation, starts_at
 from .models import AutoLog, PipelineCard
 
 log = logging.getLogger(__name__)
@@ -84,14 +84,16 @@ async def on_outbound(session, conversation, message) -> None:
         return
     today = (message.sent_at or message.created_at or utcnow()).astimezone(LIMA).date()
     appointment = parse_appointment(message.body, today)
-    if appointment is None:
+    if appointment is None and (message.author_kind != 'agent' or message.broadcast_id is not None
+                                or not short_confirmation(message.body or '')):
         return
     if await session.scalar(select(AutoLog.id).where(AutoLog.kind == 'appointment',
                                                       AutoLog.message_id == message.id)):
         return
     registry = await registry_of(session, conversation)
-    site = await sites.match_site(session, appointment.site_text)
-    when = starts_at(appointment, LIMA)
+    if appointment is None and stage_of(conversation, registry) not in ('new', 'contacted'):
+        return
+    site = await sites.match_site(session, appointment.site_text) if appointment else None
 
     before = {'advisor_id': owner_of(conversation, registry), 'stage': stage_of(conversation, registry),
               'tags': list(conversation.tags or []), 'site_id': conversation.site_id,
@@ -105,10 +107,15 @@ async def on_outbound(session, conversation, message) -> None:
     tags = set(conversation.tags or []) | {'Cita agendada'}
     if registry:
         tags.add('Del LIVE')
-    conversation.appointment_at = when.astimezone(timezone.utc) if when else None
-    conversation.appointment_label = appointment.label
+    if appointment:
+        when = starts_at(appointment, LIMA)
+        conversation.appointment_at = when.astimezone(timezone.utc) if when else None
+        conversation.appointment_label = appointment.label
 
-    if site is None:
+    if appointment is None:
+        conversation.tags = sorted(tags)
+        summary = 'Cita agendada por confirmación breve. Se conservan la sede, el horario y el responsable.'
+    elif site is None:
         conversation.tags = sorted(tags)
         summary = (f'Cita agendada ({appointment.label}). La sede «{appointment.site_text}» no coincide '
                    'con ninguna sede registrada: no se asignó asesor. Revisa las sedes en Ajustes.')
