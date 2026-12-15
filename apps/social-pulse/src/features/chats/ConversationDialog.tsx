@@ -44,6 +44,10 @@ export function ConversationDialog({
   const [team, setTeam] = useState<TeamMember[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [detailError, setDetailError] = useState("");
+  const [threadError, setThreadError] = useState("");
+  const warning = error || threadError || detailError;
+  const dismiss = error ? setError : threadError ? setThreadError : setDetailError;
   const [ficha, setFicha] = useState(false);
   const [scheduleSignal, setScheduleSignal] = useState(0);
   const request = useRef<{ id: string; text: string; file?: File } | null>(null);
@@ -61,18 +65,33 @@ export function ConversationDialog({
       pollVisible(
         async (signal) => {
           const revision = sentRevision.current;
-          const [crm, messages] = await Promise.all([
-            chatApi.detail(conversationId, signal),
-            chatApi.thread(conversationId, before, signal),
-          ]);
+          const messages = await chatApi.thread(conversationId, before, signal);
           if (signal.aborted || revision !== sentRevision.current) return;
-          setDetail((old) => (old && same(old, crm) ? old : crm));
+          setThreadError("");
           setThread((old) => (old && same(old, messages) ? old : messages));
         },
         3000,
-        (e) => setError(problem(e)),
+        (e) => setThreadError(problem(e, "No se pudieron cargar los mensajes. Reintentando…")),
+        0,
+        { wants: (event) => event.c === conversationId, gap: 250 },
       ),
     [conversationId, before],
+  );
+  useEffect(
+    () =>
+      pollVisible(
+        async (signal) => {
+          const crm = await chatApi.detail(conversationId, signal);
+          if (signal.aborted) return;
+          setDetailError("");
+          setDetail((old) => (old && same(old, crm) ? old : crm));
+        },
+        6000,
+        (e) => setDetailError(problem(e, "No se pudo actualizar la ficha. Reintentando…")),
+        0,
+        { wants: (event) => event.c === conversationId, gap: 500 },
+      ),
+    [conversationId],
   );
   useEffect(
     () =>
@@ -82,7 +101,7 @@ export function ConversationDialog({
           if (!signal.aborted) setStatus((old) => (same(old, next) ? old : next));
         },
         15000,
-        () => setStatus({ state: "unavailable" }),
+        () => setStatus({ state: "check_failed" }),
       ),
     [],
   );
@@ -238,13 +257,13 @@ export function ConversationDialog({
             <X size={18} />
           </button>
         </div>
-        {error && (
+        {warning && (
           <p
             role="alert"
             className="flex items-start justify-between gap-3 bg-red-50 px-4 py-2 text-sm text-red-800"
           >
-            {error}
-            <button type="button" onClick={() => setError("")} aria-label="Cerrar aviso">
+            {warning}
+            <button type="button" onClick={() => dismiss("")} aria-label="Cerrar aviso">
               <X size={14} />
             </button>
           </p>

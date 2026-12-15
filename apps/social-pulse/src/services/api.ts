@@ -32,3 +32,7 @@ apiClient.interceptors.request.use(
 );
 
 export default apiClient;
+
+/** For requests made without axios (the real-time stream). */
+export const currentToken = () => tokenProvider();
+export const API_BASE = BASE_URL;

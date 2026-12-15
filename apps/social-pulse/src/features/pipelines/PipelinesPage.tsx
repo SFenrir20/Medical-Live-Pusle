@@ -211,6 +211,8 @@ export function PipelinesPage() {
       (signal) => loadFunnels(undefined, signal),
       15000,
       (e) => setListError(funnelProblem("actualizar la lista de embudos", e)),
+      0,
+      { wants: (event) => event.k === "c" || event.k === "p", gap: 3000 },
     );
   }, [mayRead, loadFunnels]);
 
@@ -241,25 +243,13 @@ export function PipelinesPage() {
     if (!mayRead || !current) return;
     expanded.current.clear();
     remember(current);
-    let stopped = false;
-    let timer: ReturnType<typeof setTimeout>;
-    let first = true;
-    const poll = async () => {
-      if (!document.hidden || first) {
-        first = false;
-        try {
-          await refresh();
-        } catch (e) {
-          if (!stopped) setBoardError(funnelProblem("actualizar las tarjetas", e));
-        }
-      }
-      if (!stopped) timer = setTimeout(poll, 8000);
-    };
-    void poll();
-    return () => {
-      stopped = true;
-      clearTimeout(timer);
-    };
+    return pollVisible(
+      refresh,
+      8000,
+      (e) => setBoardError(funnelProblem("actualizar las tarjetas", e)),
+      0,
+      { wants: () => true, gap: 2000 },
+    );
   }, [mayRead, current, refresh]);
 
   // A link with ?phone=+51… (from the LIVE visor) opens that conversation over the board.

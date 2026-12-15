@@ -11,6 +11,7 @@ import { useAuth as useClerkAuth, useClerk, useUser } from "@clerk/react";
 import apiClient, { setTokenProvider } from "@/services/api";
 import { saveProfileName } from "@/features/workspace/api";
 import { AuthContextType, Role, ScreenName, User } from "@/types";
+import "@/services/live"; // real-time stream (opens only while a view listens)
 
 interface MeResponse {
   id: string;

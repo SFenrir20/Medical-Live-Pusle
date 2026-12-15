@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { LIVE_SAFETY_NET, isLive, onLive } from "@/features/chats/polling";
 import { chatApi, type Notice } from "@/features/chats/api";
 import { CHANNEL_LABEL, displayName, previewOf } from "@/features/chats/format";
 
@@ -76,9 +77,12 @@ export function useNotifications(userId: string | undefined, enabled: boolean) {
     if (!enabled || !userId) return;
     const controller = new AbortController();
     let busy = false;
+    let lastRun = 0;
+    let nudge: ReturnType<typeof setTimeout> | undefined;
     const check = async () => {
       if (busy || controller.signal.aborted || navigator.onLine === false) return;
       busy = true;
+      lastRun = Date.now();
       try {
         const { state: before, prefs: wanted } = live.current;
         const data = await chatApi.notifications(before.cursor, controller.signal);
@@ -115,12 +119,26 @@ export function useNotifications(userId: string | undefined, enabled: boolean) {
       }
     };
     void check();
-    const timer = setInterval(check, EVERY);
+    // With the real-time stream up the bell asks right after each new message (even with the tab
+    // hidden, so it still rings) and the timer only checks now and then as a safety net.
+    const timer = setInterval(() => {
+      if (!isLive() || Date.now() - lastRun >= LIVE_SAFETY_NET) void check();
+    }, EVERY);
+    const stopLive = onLive((event) => {
+      if (event.k !== "m" && event.k !== "resync") return;
+      if (nudge !== undefined) return;
+      nudge = setTimeout(() => {
+        nudge = undefined;
+        void check();
+      }, 800);
+    });
     const wake = () => !document.hidden && void check();
     document.addEventListener("visibilitychange", wake);
     return () => {
       controller.abort();
       clearInterval(timer);
+      clearTimeout(nudge);
+      stopLive();
       document.removeEventListener("visibilitychange", wake);
     };
   }, [enabled, userId, storeKey]);
