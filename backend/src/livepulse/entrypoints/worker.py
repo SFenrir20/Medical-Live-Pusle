@@ -15,6 +15,7 @@ from ..modules.crm import autopipeline
 from ..modules.social_live import distribution
 from ..modules.social_live.publisher import publish_batch
 from ..modules.social_live.retention import purge_expired
+from ..modules.whatsapp import cloud_send
 from ..shared.db import SessionLocal
 
 log = logging.getLogger(__name__)
@@ -60,6 +61,10 @@ async def run_forever(poll_s=2):
                 await broadcast_sender.tick(SessionLocal)    # next batch of each broadcast
             except Exception:
                 log.exception('Automation tick failed; will retry on the next tick')
+            try:
+                await cloud_send.recover(SessionLocal)       # chat messages the API could not send
+            except Exception:
+                log.exception('WhatsApp send recovery failed; will retry on the next tick')
             now = datetime.now(timezone.utc)
             if last_purge is None or now - last_purge >= timedelta(days=1):
                 # Daily: drop comment detail past COMMENTS_RETENTION_DAYS; metrics stay.

@@ -33,7 +33,7 @@ export const RESULTS: { value: string; label: string }[] = [
 export const TAG_SUGGESTIONS = ["Compra", "Del Live", "Crédito", "Urgente", "Seguimiento"];
 
 export const STATUS_LABEL: Record<string, string> = {
-  queued: "En cola",
+  queued: "Enviando…",
   sending: "Confirmando envío",
   sent: "Enviado",
   delivered: "Entregado",

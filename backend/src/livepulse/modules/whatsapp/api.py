@@ -8,6 +8,7 @@ from uuid import UUID, uuid4
 
 from fastapi import (
     APIRouter,
+    BackgroundTasks,
     Depends,
     File,
     Form,
@@ -100,8 +101,10 @@ async def access(session, conversation_id, who, *, own=False):
 
 
 @router.get('/status')
-async def status(response: Response, who=Depends(reader), session=Depends(get_session)):
+async def status(response: Response, who=Depends(reader), session=Depends(get_session), chat_only: bool = False):
     response.headers['Cache-Control'] = 'no-store'
+    if chat_only and cloud_api.sending_via_cloud():
+        return {'state': 'unavailable', 'dm': meta_graph.configured(), 'cloud': cloud_api.ready()}
     try:
         result = await gateway.call('/status')
     except gateway.GatewayUnavailable as exc:
@@ -274,7 +277,8 @@ class Outgoing(BaseModel):
 
 
 @router.post('/conversations/{conversation_id}/messages', status_code=202)
-async def send(conversation_id: int, body: Outgoing, who=Depends(sender), session=Depends(get_session)):
+async def send(conversation_id: int, body: Outgoing, background: BackgroundTasks, who=Depends(sender),
+               session=Depends(get_session)):
     conversation, _ = await access(session, conversation_id, who, own=True)
     if not body.text.strip():
         raise HTTPException(422, 'Escribe un mensaje.')
@@ -283,7 +287,7 @@ async def send(conversation_id: int, body: Outgoing, who=Depends(sender), sessio
         return message_item(message)
     if cloud_api.sending_via_cloud():
         message = await cloud_send.send(session, conversation, who['user_id'], str(body.request_id),
-                                        text=body.text.strip())
+                                        text=body.text.strip(), background=background)
         return message_item(message)
     message = await service.queue_message(session, conversation, who['user_id'], str(body.request_id), body.text.strip())
     await session.commit()
@@ -299,6 +303,7 @@ async def image(message_id: int, who=Depends(reader), session=Depends(get_sessio
     if message is None or not message.media_id:
         raise HTTPException(404, 'Imagen no encontrada.')
     conversation, _ = await access(session, message.conversation_id, who)
+    await session.commit()                          # no database connection held while downloading
     if conversation.channel_id == service.CHANNEL and conversation.sender_key:
         content, mime = await cloud_file(session, message, 'image')
         return Response(content, media_type=mime, headers={'Cache-Control': 'private, no-store',
@@ -365,6 +370,7 @@ async def media(message_id: int, request: Request, who=Depends(reader), session=
     if conversation.sender_key:
         content, mime = await cloud_file(session, message, kind)
         return file_response(content, mime, inline, message.media_name, request)
+    await session.commit()                          # no database connection held while downloading
     try:
         data = await gateway.call(path + message.media_id)
     except gateway.GatewayUnavailable as exc:
@@ -389,6 +395,9 @@ async def cloud_file(session, message, kind):
     if attachment is None or message.media_kind != kind:
         raise HTTPException(404, 'Archivo no encontrado.')
     if attachment.data is None:
+        # End the read before going to Meta: a slow download must not hold a database connection
+        # (with a few photos open at once the pool ran out and sending messages stalled).
+        await session.commit()
         found = await cloud_api.download_media(attachment.url, limit, allowed)
         if not found:
             raise HTTPException(503, 'No se pudo descargar el archivo de WhatsApp.')

@@ -1,4 +1,5 @@
 import logging
+from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -24,6 +25,7 @@ from ..modules.social_live.leads import router as leads_router
 from ..modules.tiktok_oauth.api import router as tiktok_oauth_router
 from ..modules.whatsapp.api import router as whatsapp_router
 from ..modules.whatsapp.cloud import router as whatsapp_cloud_router
+from ..modules.whatsapp.cloud_api import sender_pool
 from ..shared.auth import get_current_user
 from ..shared.config import settings
 
@@ -37,7 +39,14 @@ if not _app_log.handlers:
     _app_log.setLevel(logging.INFO)
     _app_log.propagate = False
 
-app = FastAPI(title="Medical Social Pulse API", version="0.3.0")
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    async with sender_pool():
+        yield
+
+
+app = FastAPI(title="Medical Social Pulse API", version="0.3.0", lifespan=lifespan)
 app.include_router(analytics_router)
 
 app.include_router(ocr_router)

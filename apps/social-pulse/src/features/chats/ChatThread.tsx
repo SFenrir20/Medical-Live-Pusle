@@ -302,6 +302,9 @@ export function ChatThread({
   const [actionsOpen, setActionsOpen] = useState(false);
   const [templateOpen, setTemplateOpen] = useState(false);
   const [draft, setDraft] = useState("");
+  const [sending, setSending] = useState("");
+  const [unconfirmed, setUnconfirmed] = useState("");
+  const submitting = useRef(false);
   const [attachment, setAttachment] = useState<File | undefined>();
   const [imageError, setImageError] = useState("");
   const fileInput = useRef<HTMLInputElement>(null);
@@ -323,6 +326,7 @@ export function ChatThread({
   }, [scheduleSignal]);
   useEffect(() => {
     setDraft("");
+    setUnconfirmed("");
     setPopover(null);
     setSearching(false);
     setNeedle("");
@@ -392,11 +396,22 @@ export function ChatThread({
   const submit = async (event?: FormEvent) => {
     event?.preventDefault();
     const text = draft.trim();
-    if ((!text && !attachment) || busy || !canWrite) return;
-    if (await onSend(text, attachment)) {
-      setAttachment(undefined);
-      setDraft("");
-      follow.current = true;
+    if ((!text && !attachment) || submitting.current || busy || !canWrite) return;
+    submitting.current = true;
+    setSending(text || "Imagen");
+    setDraft("");
+    follow.current = true;
+    try {
+      if (await onSend(text, attachment)) {
+        setAttachment(undefined);
+        if (unconfirmed === text) setUnconfirmed("");
+      } else {
+        setDraft((current) => current || draft);
+        setUnconfirmed(text);
+      }
+    } finally {
+      setSending("");
+      submitting.current = false;
     }
   };
   const key = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -759,6 +774,20 @@ export function ChatThread({
           </div>
         )}
 
+        {sending && (
+          <div role="status" className="mb-2 flex items-center gap-2 rounded-lg bg-emerald-50 px-3 py-2 text-xs text-emerald-900">
+            <Clock size={14} className="shrink-0" />
+            <span className="shrink-0">Enviando…</span>
+            <span className="truncate">{sending}</span>
+          </div>
+        )}
+        {unconfirmed && unconfirmed !== draft.trim() && (
+          <div className="mb-2 rounded-lg bg-amber-50 p-2 text-xs text-amber-900">
+            <button type="button" className="float-right" onClick={() => setUnconfirmed("")} aria-label="Cerrar aviso de envío"><X size={14} /></button>
+            Verifica el chat antes de reenviar este mensaje.
+            <p className="max-h-20 select-text overflow-auto whitespace-pre-wrap break-words">{unconfirmed}</p>
+          </div>
+        )}
         {attachment && (
           <div className="mb-2 flex items-start gap-3">
             <ImagePreview file={attachment} />
@@ -824,7 +853,7 @@ export function ChatThread({
             rows={1}
             value={draft}
             maxLength={4000}
-            disabled={!canWrite || busy}
+            disabled={!canWrite || (busy && (!sending || !!attachment))}
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={key}
             placeholder={

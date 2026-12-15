@@ -122,6 +122,18 @@ function withValue(board: Board, card: Card, cents: number): Board {
 }
 
 /** Funnels as a Kanban board: a column per stage, a card per conversation. */
+function funnelProblem(action: string, e: unknown) {
+  const { code, response } = (e ?? {}) as { code?: string; response?: { status?: number } };
+  const reason = code === "ECONNABORTED" || code === "ETIMEDOUT"
+    ? "El servidor tardó demasiado en responder."
+    : code === "ERR_NETWORK"
+      ? "No se pudo conectar con el servidor."
+      : response?.status
+        ? "El servidor respondió con el código " + response.status + "."
+        : "Inténtalo de nuevo.";
+  return "No se pudo " + action + ". " + problem(e, reason);
+}
+
 export function PipelinesPage() {
   const { user } = useAuth();
   const permissions = user?.permissions ?? [];
@@ -139,6 +151,10 @@ export function PipelinesPage() {
   const [activity, setActivity] = useState("all");
   const [mine, setMine] = useState(false);
   const [error, setError] = useState("");
+  const [listError, setListError] = useState("");
+  const [boardError, setBoardError] = useState("");
+  const warning = error || boardError || listError;
+  const dismissWarning = error ? setError : boardError ? setBoardError : setListError;
   const [picker, setPicker] = useState(false);
   const [dialog, setDialog] = useState<"new" | "builder" | "add" | null>(null);
   const [dragged, setDragged] = useState<Card | null>(null);
@@ -170,6 +186,7 @@ export function PipelinesPage() {
   const loadFunnels = useCallback(async (prefer?: number, signal?: AbortSignal) => {
     const items = await funnelApi.list(signal);
     if (signal?.aborted) return;
+    setListError("");
     setFunnels(items);
     setFunnelsLoaded(true);
     setBoard((old) => (old && items.some((p) => p.id === old.pipeline.id) ? old : null));
@@ -193,7 +210,7 @@ export function PipelinesPage() {
     return pollVisible(
       (signal) => loadFunnels(undefined, signal),
       15000,
-      (e) => setError(problem(e)),
+      (e) => setListError(funnelProblem("actualizar la lista de embudos", e)),
     );
   }, [mayRead, loadFunnels]);
 
@@ -202,13 +219,16 @@ export function PipelinesPage() {
     if (!id) return;
     try {
       const fresh = await funnelApi.board(id, q, mine, channel, activity);
-      if (activeFilters.current !== filterKey) return;
-      if (currentRef.current === id) setBoard((old) => merge(old, fresh, expanded.current));
+      if (activeFilters.current !== filterKey || currentRef.current !== id) return;
+      setBoardError("");
+      setBoard((old) => merge(old, fresh, expanded.current));
     } catch (e) {
+      if (activeFilters.current !== filterKey || currentRef.current !== id) return;
       const code = (e as { response?: { status?: number } }).response?.status;
       if (currentRef.current === id && (code === 403 || code === 404)) {
         setBoard(null);
         setDialog(null);
+        setBoardError("");
         await loadFunnels();
         return;
       }
@@ -217,6 +237,7 @@ export function PipelinesPage() {
   }, [q, mine, channel, activity, filterKey, loadFunnels]);
 
   useEffect(() => {
+    setBoardError("");
     if (!mayRead || !current) return;
     expanded.current.clear();
     remember(current);
@@ -229,7 +250,7 @@ export function PipelinesPage() {
         try {
           await refresh();
         } catch (e) {
-          if (!stopped) setError(problem(e));
+          if (!stopped) setBoardError(funnelProblem("actualizar las tarjetas", e));
         }
       }
       if (!stopped) timer = setTimeout(poll, 8000);
@@ -251,15 +272,15 @@ export function PipelinesPage() {
     void chatApi
       .openPhone(phone)
       .then(({ id }) => setChat({ id, item: null }))
-      .catch((e) => setError(problem(e)));
+      .catch((e) => setError(funnelProblem("abrir el chat por teléfono", e)));
   }, [mayRead]);
 
-  const act = async (work: () => Promise<unknown>) => {
+  const act = async (action: string, work: () => Promise<unknown>) => {
     setError("");
     try {
       await work();
     } catch (e) {
-      setError(problem(e));
+      setError(funnelProblem(action, e));
     }
     await refresh().catch(() => undefined);
   };
@@ -268,21 +289,22 @@ export function PipelinesPage() {
     const id = current;
     if (!id) return;
     setBoard((b) => (b ? relocate(b, card, stageId) : b));
-    void act(() => funnelApi.putCard(id, card.id, { stage_id: stageId }));
+    void act("mover la tarjeta", () => funnelApi.putCard(id, card.id, { stage_id: stageId }));
   };
   const setValue = (card: Card, cents: number) => {
     const id = current;
     if (!id) return;
     setBoard((b) => (b ? withValue(b, card, cents) : b));
-    void act(() => funnelApi.putCard(id, card.id, { value_cents: cents }));
+    void act("guardar el valor", () => funnelApi.putCard(id, card.id, { value_cents: cents }));
   };
   const remove = (card: Card) => {
     const id = current;
-    if (id) void act(() => funnelApi.removeCard(id, card.id));
+    if (id) void act("retirar la tarjeta del embudo", () => funnelApi.removeCard(id, card.id));
   };
   const open = (card: Card) => setChat({ id: card.id, item: card });
   const more = async (column: Column) => {
     if (!current) return;
+    setError("");
     setLoadingMore(column.id);
     try {
       const page = await funnelApi.moreCards(current, column.id, column.cards.length, q, mine, channel, activity);
@@ -305,7 +327,8 @@ export function PipelinesPage() {
           : b,
       );
     } catch (e) {
-      setError(problem(e));
+      if (activeFilters.current === filterKey && currentRef.current === current)
+        setError(funnelProblem("cargar más tarjetas", e));
     } finally {
       setLoadingMore(null);
     }
@@ -473,13 +496,13 @@ export function PipelinesPage() {
           )}
         </div>
       </div>
-      {error && (
+      {warning && (
         <p
           role="alert"
           className="mx-4 mb-2 flex items-start justify-between gap-3 rounded-xl bg-red-50 p-3 text-sm text-red-800 sm:mx-6"
         >
-          {error}
-          <button type="button" onClick={() => setError("")} aria-label="Cerrar aviso">
+          {warning}
+          <button type="button" onClick={() => dismissWarning("")} aria-label="Cerrar aviso">
             <X size={14} />
           </button>
         </p>
@@ -487,7 +510,7 @@ export function PipelinesPage() {
 
       <div className="flex min-h-0 flex-1 gap-3 px-4 pb-4 sm:px-6">
         <main className="flex min-h-0 min-w-0 flex-1 gap-3 overflow-x-auto">
-          {!board && !error && (
+          {!board && !warning && (
             <p className="m-auto text-sm text-muted">
               {funnelsLoaded && funnels.length === 0
                 ? "No tienes embudos disponibles. Solicita acceso al administrador."

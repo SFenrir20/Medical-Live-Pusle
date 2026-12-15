@@ -47,6 +47,7 @@ export function ConversationDialog({
   const [ficha, setFicha] = useState(false);
   const [scheduleSignal, setScheduleSignal] = useState(0);
   const request = useRef<{ id: string; text: string; file?: File } | null>(null);
+  const sentRevision = useRef(0);
   const seenFor = useRef<number | null>(null);
 
   useEffect(() => {
@@ -59,11 +60,12 @@ export function ConversationDialog({
     () =>
       pollVisible(
         async (signal) => {
+          const revision = sentRevision.current;
           const [crm, messages] = await Promise.all([
             chatApi.detail(conversationId, signal),
             chatApi.thread(conversationId, before, signal),
           ]);
-          if (signal.aborted) return;
+          if (signal.aborted || revision !== sentRevision.current) return;
           setDetail((old) => (old && same(old, crm) ? old : crm));
           setThread((old) => (old && same(old, messages) ? old : messages));
         },
@@ -76,7 +78,7 @@ export function ConversationDialog({
     () =>
       pollVisible(
         async (signal) => {
-          const next = await chatApi.status(signal);
+          const next = await chatApi.status(signal, true);
           if (!signal.aborted) setStatus((old) => (same(old, next) ? old : next));
         },
         15000,
@@ -144,6 +146,7 @@ export function ConversationDialog({
       const message = file
         ? await chatApi.sendImage(id, requestId, text, file)
         : await chatApi.send(id, requestId, text);
+      sentRevision.current++;
       setThread((old) =>
         old
           ? { ...old, messages: [...old.messages.filter((m) => m.id !== message.id), message] }
@@ -166,6 +169,7 @@ export function ConversationDialog({
     setError("");
     try {
       const message = await chatApi.sendTemplate(id, crypto.randomUUID(), templateId, variables);
+      sentRevision.current++;
       setThread((old) =>
         old
           ? { ...old, messages: [...old.messages.filter((m) => m.id !== message.id), message] }
