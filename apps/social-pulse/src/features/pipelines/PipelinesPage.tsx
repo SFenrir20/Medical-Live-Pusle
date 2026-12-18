@@ -27,6 +27,7 @@ import {
 import { AddChatsDialog, NewFunnelDialog } from "./Dialogs";
 import { FunnelBuilder } from "./FunnelBuilder";
 import { LeadCard } from "./LeadCard";
+import { applyReceipts, pendingCards } from "./receipts";
 
 const STORE = "livepulse.funnel";
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
@@ -248,10 +249,34 @@ export function PipelinesPage() {
       8000,
       (e) => setBoardError(funnelProblem("actualizar las tarjetas", e)),
       0,
-      // Receipts ("s": delivered/read) do not move cards; reload at most every 10 s.
-      { wants: (event) => event.k !== "s", gap: 10000 },
+      // Every change, receipts included (the card shows the clock until "sent"); at most one
+      // reload every 10 s, however many announcements arrive.
+      { wants: () => true, gap: 10000 },
     );
   }, [mayRead, current, refresh]);
+
+  // Follow only recent clocks, including when the conversation dialog has closed.
+  const pendingKey = pendingCards(board).join(",");
+  useEffect(() => {
+    if (!mayRead || !current || !pendingKey) return;
+    const ids = pendingKey.split(",").map(Number);
+    const started = Date.now();
+    const stop = pollVisible(
+      async (signal) => {
+        if (Date.now() - started > 150000) return stop();
+        for (let i = 0; i < ids.length && !signal.aborted; i += 100) {
+          const updates = await funnelApi.messageStatuses(current, ids.slice(i, i + 100), signal);
+          if (signal.aborted) return;
+          setBoard((old) => old?.pipeline.id === current ? applyReceipts(old, updates) : old);
+        }
+      },
+      3000,
+      () => undefined, // the normal board refresh is still available
+      800,
+      { confirming: true, wants: (event) => event.k === "s", gap: 500 },
+    );
+    return stop;
+  }, [mayRead, current, pendingKey]);
 
   // A link with ?phone=+51… (from the LIVE visor) opens that conversation over the board.
   const linked = useRef(false);

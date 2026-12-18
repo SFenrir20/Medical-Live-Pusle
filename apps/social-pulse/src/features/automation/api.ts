@@ -102,6 +102,9 @@ export type AiConfig = {
 export type KnowledgeDoc = { id: number; title: string; body: string; active: boolean };
 export type AiAnswer = { text: string | null; handoff: boolean; reason: string };
 
+export type DeliveryState = "pending" | "accepted" | "sent" | "delivered" | "read" | "failed" | "skipped" | "unknown";
+export type DeliveryFilter = "all" | DeliveryState;
+
 export type Broadcast = {
   id: number;
   name: string;
@@ -121,7 +124,20 @@ export type Broadcast = {
   missing_image_for?: string | null;
   image_url?: string | null;
   recipients_by_status?: Record<string, number>;
-  recipients?: { phone: string; name: string | null; status: string; error: string | null }[];
+  delivery_counts?: Partial<Record<DeliveryState, number>>;
+  recipient_page?: { offset: number; limit: number; total: number; state: DeliveryFilter };
+  recipients?: {
+    id: number;
+    phone: string;
+    name: string | null;
+    status: string;
+    delivery_status: DeliveryState;
+    error: string | null;
+    processed_at: string | null;
+    sent_at: string | null;
+    delivered_at: string | null;
+    read_at: string | null;
+  }[];
 };
 
 export type ChatMessage = {
@@ -200,7 +216,8 @@ export const api = {
     }>("/automation/ai/usage").then((r) => r.items),
 
   broadcasts: () => get<{ items: Broadcast[] }>("/automation/broadcasts").then((r) => r.items),
-  broadcast: (id: number) => get<Broadcast>(`/automation/broadcasts/${id}`),
+  broadcast: (id: number, state: DeliveryFilter = "all", offset = 0) =>
+    get<Broadcast>(`/automation/broadcasts/${id}`, { state, offset }),
   previewAudience: (audience: object, template?: { name: string; language: string } | null) =>
     send<{
       count: number;

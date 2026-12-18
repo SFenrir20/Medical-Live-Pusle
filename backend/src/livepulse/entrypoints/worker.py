@@ -11,11 +11,12 @@ from ..modules.analytics.processor import handle_event  # noqa: F401
 from ..modules.automation import broadcasts as broadcast_sender
 from ..modules.automation import engine as flow_engine
 from ..modules.broadcasts.models import RawEvent
-from ..modules.crm import autopipeline
+from ..modules.crm import autopipeline, lolcli_sync, reminders
 from ..modules.social_live import distribution
 from ..modules.social_live.publisher import publish_batch
 from ..modules.social_live.retention import purge_expired
 from ..modules.whatsapp import cloud_send
+from ..shared.config import settings
 from ..shared.db import SessionLocal
 
 log = logging.getLogger(__name__)
@@ -41,6 +42,7 @@ async def run_forever(poll_s=2):
     last_purge = None
     next_repair = datetime.now(timezone.utc) + timedelta(minutes=5)
     appointment_cursor = 0
+    next_lolcli = next_reminders = datetime.now(timezone.utc)
     while True:
         if appointment_cursor is not None:
             try:
@@ -75,6 +77,18 @@ async def run_forever(poll_s=2):
             except Exception:
                 log.exception('WhatsApp send recovery failed; will retry on the next tick')
             now = datetime.now(timezone.utc)
+            if settings.lolcli_sync and now >= next_lolcli:
+                next_lolcli = now + lolcli_sync.EVERY
+                try:
+                    await lolcli_sync.run(SessionLocal)      # Asistió from LOLCLI (read-only)
+                except Exception:
+                    log.exception('LOLCLI funnel sync failed; will retry on the next pass')
+            if now >= next_reminders:
+                next_reminders = now + timedelta(minutes=1)
+                try:
+                    await reminders.run(SessionLocal)        # appointment reminders (template)
+                except Exception:
+                    log.exception('Appointment reminders failed; will retry on the next pass')
             if last_purge is None or now - last_purge >= timedelta(days=1):
                 # Daily: drop comment detail past COMMENTS_RETENTION_DAYS; metrics stay.
                 await purge_expired(SessionLocal)

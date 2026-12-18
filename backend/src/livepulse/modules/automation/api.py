@@ -21,14 +21,13 @@ from ..chat.policy import PolicyViolation
 from ..identity.roles import permissions_of
 from ..social_live import queries
 from ..social_live.security import require_scope
-from . import ai, broadcasts, engine, graph
+from . import ai, broadcasts, delivery, engine, graph
 from .models import (
     AiAgent,
     AiKnowledgeDoc,
     AiUsage,
     AutomationAudit,
     Broadcast,
-    BroadcastRecipient,
     Flow,
     FlowRun,
     FlowStep,
@@ -666,24 +665,16 @@ async def create_broadcast(body: BroadcastIn, who=Depends(broadcast_manager),
 
 
 @router.get('/broadcasts/{broadcast_id}')
-async def get_broadcast(broadcast_id: int, who=Depends(reader), session=Depends(get_session)):
+async def get_broadcast(broadcast_id: int, state: delivery.Filter = 'all', offset: int = Query(0, ge=0),
+                        who=Depends(reader), session=Depends(get_session)):
     broadcast = await _get(session, Broadcast, broadcast_id, 'Difusión')
     item = broadcast_item(broadcast)
     template = await broadcasts.find_template(session, broadcast.template_name, broadcast.template_language)
     if template:
         item['missing_image_for'] = template.id if template.needs_image else None
         item['image_url'] = template.image_url
-    counts = dict((await session.execute(
-        select(BroadcastRecipient.status, func.count()).where(
-            BroadcastRecipient.broadcast_id == broadcast_id)
-        .group_by(BroadcastRecipient.status))).all())
-    item['recipients_by_status'] = counts
-    if 'automation:manage' in permissions_of(who.get('role')):  # phones only for the admin
-        rows = (await session.scalars(select(BroadcastRecipient).where(
-            BroadcastRecipient.broadcast_id == broadcast_id)
-            .order_by(BroadcastRecipient.id).limit(100))).all()
-        item['recipients'] = [{'phone': r.phone, 'name': r.name, 'status': r.status,
-                               'error': r.error, 'sent_at': iso(r.sent_at)} for r in rows]
+    item.update(await delivery.report(session, broadcast, state=state, offset=offset,
+                                      details='automation:manage' in permissions_of(who.get('role'))))
     return item
 
 

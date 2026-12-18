@@ -39,3 +39,23 @@ async def run_outbound(session, conversation, message) -> None:
                 await handler(session, conversation, message)
         except Exception:
             log.exception('Outbound handler %s failed', getattr(handler, '__name__', handler))
+
+
+# Rules of the CRM that read what a WhatsApp contact wrote (e.g. the answer to an appointment
+# reminder). Kept apart from the inbound handlers above, which also start bots: registering here
+# never makes a bot talk on WhatsApp.
+_RULES: list[Handler] = []
+
+
+def register_rule(handler: Handler) -> None:
+    if handler not in _RULES:
+        _RULES.append(handler)
+
+
+async def run_rules(session, conversation, message) -> None:
+    for handler in list(_RULES):
+        try:
+            async with session.begin_nested():
+                await handler(session, conversation, message)
+        except Exception:
+            log.exception('Inbound rule %s failed', getattr(handler, '__name__', handler))

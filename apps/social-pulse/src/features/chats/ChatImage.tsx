@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { kindOf } from "./attachments";
 import { useMedia, useNearScreen } from "./useMedia";
 
 /** A photo of a message: loads when it comes near the screen, opens large on click. */
@@ -56,18 +57,22 @@ export function ChatImage({ messageId }: { messageId: number }) {
   );
 }
 
-export function ImagePreview({ file }: { file: File }) {
+export function AttachmentPreview({ file }: { file: File }) {
   const [url, setUrl] = useState("");
   useEffect(() => {
     const value = URL.createObjectURL(file);
     setUrl(value);
     return () => URL.revokeObjectURL(value);
   }, [file]);
+  const kind = kindOf(file);
+  if (kind === "document") return <span className="rounded bg-red-50 p-2 text-xs font-bold text-red-700">PDF</span>;
+  if (kind === "audio") return <audio controls src={url || undefined} className="h-10 min-w-0 max-w-full" />;
+  if (kind === "video") return <video controls src={url || undefined} className="max-h-36 max-w-full rounded-lg" />;
   return (
     <img
       src={url || undefined}
       alt="Imagen seleccionada para enviar"
-      className="max-h-36 rounded-lg object-contain"
+      className="max-h-36 max-w-full rounded-lg object-contain"
     />
   );
 }

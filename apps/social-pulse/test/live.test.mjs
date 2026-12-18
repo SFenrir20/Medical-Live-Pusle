@@ -1,3 +1,4 @@
+import { applyReceipts, pendingCards } from "../src/features/pipelines/receipts.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { setImmediate } from "node:timers/promises";
@@ -129,4 +130,19 @@ test("pending replies recheck without a live event and old clocks expire", async
   await tick(t, 3000);
   assert.equal(calls, 2);
   stop();
+});
+
+test("board receipts only replace the matching clock, never a newer message or a read tick", () => {
+  const now = Date.now();
+  const card = (id, status, age = 0) => ({
+    last: { id, status, direction: "out", at: new Date(now - age).toISOString() },
+  });
+  const cards = [card(3, "sending"), card(4, "read"), card(5, "queued", 180000)];
+  const board = { stages: [{ cards }] };
+  assert.deepEqual(pendingCards(board, now), [3]);
+  assert.equal(applyReceipts(board, [{ id: 2, status: "sent" }, { id: 4, status: "sent" }]), board);
+  const next = applyReceipts(board, [{ id: 3, status: "delivered" }]);
+  assert.equal(next.stages[0].cards[0].last.status, "delivered");
+  assert.equal(next.stages[0].cards[1], cards[1]);
+  assert.deepEqual(pendingCards(next, now), []);
 });

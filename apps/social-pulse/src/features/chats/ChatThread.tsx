@@ -1,5 +1,6 @@
 import { createOutbox } from "./outbox";
-import { ImagePreview } from "./ChatImage";
+import { AttachmentPreview } from "./ChatImage";
+import { cloudFiles, images, kindOf, validateAttachment } from "./attachments";
 import { TemplateDialog } from "./TemplateDialog";
 import { MessageMedia } from "./ChatMedia";
 import { HistoryRecovery } from "./HistoryRecovery";
@@ -24,7 +25,7 @@ import {
   FileQuestion,
   MailOpen,
   MoreVertical,
-  ImagePlus,
+  Paperclip,
   MessageCircle,
   Search,
   Send,
@@ -318,7 +319,7 @@ export function ChatThread({
   }, [sending, unsent.length]);
   const [unconfirmed, setUnconfirmed] = useState("");
   const [attachment, setAttachment] = useState<File | undefined>();
-  const [imageError, setImageError] = useState("");
+  const [fileError, setFileError] = useState("");
   const fileInput = useRef<HTMLInputElement>(null);
   const [popover, setPopover] = useState<"replies" | "emoji" | "schedule" | null>(null);
   const [searching, setSearching] = useState(false);
@@ -338,6 +339,8 @@ export function ChatThread({
   }, [scheduleSignal]);
   useEffect(() => {
     setDraft("");
+    setAttachment(undefined);
+    setFileError("");
     setUnconfirmed("");
     setPopover(null);
     setSearching(false);
@@ -397,6 +400,11 @@ export function ChatThread({
     (!lastIn || Date.now() - new Date(lastIn.at).getTime() > 24 * 3600 * 1000);
   const answerable = !!thread && platformReady && !windowClosed;
   const canWrite = canSend && own && answerable && (!isWhatsapp || connected);
+  const attachedAudio = attachment && kindOf(attachment) === "audio";
+  const captionError = cloudMode && attachment && draft.trim()
+    ? attachedAudio ? "Envía el audio y el texto por separado."
+      : draft.trim().length > 1024 ? "Acorta el texto del archivo a 1024 caracteres." : ""
+    : "";
   const canTemplate = canSend && own && !!thread && cloudMode && connected && !!onTemplate;
   const stage = stageOf(head.stage);
   const fill = (text: string) =>
@@ -408,7 +416,7 @@ export function ChatThread({
   const submit = async (event?: FormEvent) => {
     event?.preventDefault();
     const text = draft.trim();
-    if ((!text && !attachment) || !canWrite || (busy && !outbox.active) ||
+    if (captionError || (!text && !attachment) || !canWrite || (busy && !outbox.active) ||
         (outbox.active && attachment)) return;
     setDraft("");
     follow.current = true;
@@ -441,7 +449,7 @@ export function ChatThread({
   };
   const plan = async () => {
     if (attachment) {
-      setImageError("El envío programado admite texto; envía la imagen desde el chat.");
+      setFileError("Envía el archivo desde el chat. Solo se puede programar texto.");
       return;
     }
     const text = draft.trim();
@@ -653,7 +661,7 @@ export function ChatThread({
         })}
         {pending.map((reply, index) => (
           <div key={index} className="mt-1 max-w-[85%] shrink-0 self-end rounded-xl bg-[#dcf8c6] px-3 py-2 text-sm shadow-sm">
-            <div className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{reply.text || "Imagen"}</div>
+            <div className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{reply.file?.name ?? reply.text}</div>
             <div role="status" className="mt-1 flex items-center justify-end gap-1 text-xs text-muted">
               <Clock size={12} /> {index === 0 ? "Enviando…" : "En espera"}
             </div>
@@ -816,39 +824,37 @@ export function ChatThread({
           </div>
         )}
         {attachment && (
-          <div className="mb-2 flex items-start gap-3">
-            <ImagePreview file={attachment} />
+          <div className="mb-2 flex flex-wrap items-center gap-3">
+            <AttachmentPreview file={attachment} />
+            <span className="min-w-0 max-w-full truncate text-xs text-muted">{attachment.name}</span>
             <button
               type="button"
               disabled={busy}
-              onClick={() => setAttachment(undefined)}
+              onClick={() => { setAttachment(undefined); setFileError(""); }}
               className="text-xs text-primary"
             >
-              Quitar imagen
+              Quitar archivo
             </button>
-            <span className="text-xs text-muted">{attachment.name}</span>
           </div>
         )}
-        {imageError && (
+        {(fileError || captionError) && (
           <p role="alert" className="mb-2 text-xs text-red-700">
-            {imageError}
+            {fileError || captionError}
           </p>
         )}
         <input
           ref={fileInput}
           type="file"
-          accept="image/jpeg,image/png,image/webp"
+          accept={cloudMode ? cloudFiles : images}
           className="hidden"
           onChange={(e) => {
             const file = e.target.files?.[0];
             e.target.value = "";
-            setImageError("");
+            setFileError("");
             if (!file) return;
-            if (
-              !["image/jpeg", "image/png", "image/webp"].includes(file.type) ||
-              file.size > 8 * 1024 * 1024
-            ) {
-              setImageError("Selecciona una imagen JPG, PNG o WebP de hasta 8 MB.");
+            const error = validateAttachment(file, cloudMode);
+            if (error) {
+              setFileError(error);
               return;
             }
             setAttachment(file);
@@ -867,13 +873,13 @@ export function ChatThread({
           </button>
           <button
             type="button"
-            title="Adjuntar imagen"
-            aria-label="Adjuntar imagen"
-            disabled={!canWrite || busy || !isWhatsapp || cloudMode}
+            title={cloudMode ? "Adjuntar imagen, video, audio o PDF" : "Adjuntar imagen"}
+            aria-label={cloudMode ? "Adjuntar archivo" : "Adjuntar imagen"}
+            disabled={!canWrite || busy || !isWhatsapp || sending || !!attachment}
             onClick={() => fileInput.current?.click()}
             className="grid size-10 shrink-0 place-items-center rounded-full text-[#54656f] hover:bg-slate-200 disabled:opacity-40"
           >
-            <ImagePlus size={20} />
+            <Paperclip size={20} />
           </button>
           <textarea
             aria-label="Mensaje de WhatsApp"
@@ -910,7 +916,7 @@ export function ChatThread({
             <Clock size={19} />
           </button>
           <button
-            disabled={(busy && !sending) || !canWrite || (!draft.trim() && !attachment) || (sending && !!attachment)}
+            disabled={!!captionError || (busy && !sending) || !canWrite || (!draft.trim() && !attachment) || (sending && !!attachment)}
             title="Enviar"
             aria-label="Enviar"
             className="grid size-10 shrink-0 place-items-center rounded-full bg-[#00a884] text-white disabled:opacity-40"
@@ -920,9 +926,9 @@ export function ChatThread({
         </form>
         <p className="px-2 pt-1.5 text-[11px] text-[#667781]">
           {cloudMode
-            ? "Por la API oficial envías texto (hasta 24 horas después del último mensaje de la persona) y plantillas aprobadas. Imágenes y archivos llegan después."
+            ? "Durante 24 h puedes adjuntar JPG, PNG o WebP (5 MB), video MP4 H.264, audio o PDF (16 MB). Envía el audio sin texto."
             : isWhatsapp
-              ? "Envías texto e imágenes (hasta 8 MB). Audios, videos, documentos y stickers recibidos se ven aquí; enviarlos desde el CRM aún no está disponible."
+              ? "Con el espejo puedes enviar texto e imágenes de hasta 8 MB."
               : `Por ${CHANNEL_LABEL[head.channel ?? "whatsapp"]} envías solo texto, hasta 24 horas después del último mensaje de la persona.`}
         </p>
       </div>

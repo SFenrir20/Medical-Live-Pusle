@@ -28,6 +28,7 @@ export type ConversationItem = {
   unread: number;
   last_message_at: string | null;
   last: {
+    id?: number;
     body: string;
     direction: "in" | "out";
     status: string;
@@ -255,15 +256,15 @@ export const chatApi = {
         timeout: 60000,
       })
     ).data,
-  sendImage: async (id: number, request_id: string, text: string, file: File) => {
+  sendMedia: async (id: number, request_id: string, text: string, file: File) => {
     const data = new FormData();
     data.append("request_id", request_id);
     data.append("text", text);
     data.append("file", file);
     return (
-      await apiClient.post<Message>(`/whatsapp/conversations/${id}/images`, data, {
+      await apiClient.post<Message>(`/whatsapp/conversations/${id}/media`, data, {
         headers: { "Content-Type": "multipart/form-data" },
-        timeout: 30000,
+        timeout: 90000,
       })
     ).data;
   },

@@ -38,6 +38,7 @@ from .models import ChatConsent, ChatNote, ChatScheduled, QuickReply, Site
 router = APIRouter(prefix='/api/crm', tags=['crm'])
 reader = require_scope('wa:read')
 manager = require_scope('crm:manage')
+reply_editor = require_scope('crm:manage', 'quick_replies:edit')
 
 STAGES = ('new', 'contacted', 'qualified', 'discarded')
 RESULTS = ('agendo', 'no_interesado', 'sin_respuesta', 'numero_equivocado')
@@ -124,7 +125,7 @@ def message_preview(message) -> dict | None:
     kind = message.media_kind if message.media_kind != 'none' else None
     if message.media_id and kind is None:
         kind = 'image'
-    return {'body': message.body[:140], 'direction': message.direction, 'status': message.status,
+    return {'id': message.id, 'body': message.body[:140], 'direction': message.direction, 'status': message.status,
             'at': iso(message.created_at), 'kind': kind, 'seconds': message.media_seconds,
             'name': message.media_name}
 
@@ -488,7 +489,7 @@ def quick_item(reply: QuickReply) -> dict:
 @router.get('/quick-replies')
 async def quick_replies(all: bool = False, who=Depends(reader), session=Depends(get_session)):
     query = select(QuickReply).order_by(QuickReply.title)
-    if not (all and 'crm:manage' in perms(who)):
+    if not (all and {'crm:manage', 'quick_replies:edit'} & perms(who)):
         query = query.where(QuickReply.active.is_(True))
     return {'items': [quick_item(r) for r in (await session.scalars(query)).all()]}
 
@@ -501,7 +502,7 @@ def clean_shortcut(value: str) -> str:
 
 
 @router.post('/quick-replies', status_code=201)
-async def create_quick_reply(body: QuickReplyIn, who=Depends(manager), session=Depends(get_session)):
+async def create_quick_reply(body: QuickReplyIn, who=Depends(reply_editor), session=Depends(get_session)):
     shortcut = clean_shortcut(body.shortcut)
     if await session.scalar(select(QuickReply.id).where(QuickReply.shortcut == shortcut)):
         raise HTTPException(409, 'Ya existe un mensaje con ese atajo.')
@@ -513,7 +514,7 @@ async def create_quick_reply(body: QuickReplyIn, who=Depends(manager), session=D
 
 
 @router.put('/quick-replies/{reply_id}')
-async def update_quick_reply(reply_id: int, body: QuickReplyIn, who=Depends(manager),
+async def update_quick_reply(reply_id: int, body: QuickReplyIn, who=Depends(reply_editor),
                              session=Depends(get_session)):
     reply = await session.get(QuickReply, reply_id)
     if reply is None:

@@ -16,7 +16,7 @@ from sqlalchemy import and_, case, func, select, union, update
 
 from ...shared.db import get_session
 from ..analytics.models import UserRole
-from ..chat.models import ChatConversation
+from ..chat.models import ChatConversation, ChatMessage
 from ..chat.sender import WHATSAPP
 from ..chat.service import utcnow
 from ..identity.roles import permissions_of, role_for
@@ -311,6 +311,22 @@ async def save_stages(pipeline_id: int, body: StagesIn, who=Depends(manager),
 
 
 # ---- board -----------------------------------------------------------------------------------
+
+class ReceiptLookup(BaseModel):
+    ids: list[int] = Field(min_length=1, max_length=100)
+
+
+@router.post('/{pipeline_id}/message-statuses')
+async def message_statuses(pipeline_id: int, body: ReceiptLookup, who=Depends(reader), session=Depends(get_session)):
+    """Only outgoing statuses visible on this board. Never fetch message bodies."""
+    pipeline = await load(session, pipeline_id, who)
+    visible = cards_select(who, pipeline, '', False).with_only_columns(
+        ChatConversation.id, maintain_column_froms=True)
+    query = select(ChatMessage.id, ChatMessage.status).where(
+        ChatMessage.id.in_(body.ids), ChatMessage.direction == 'out',
+        ChatMessage.conversation_id.in_(visible))
+    return {'items': [{'id': mid, 'status': status} for mid, status in await session.execute(query)]}
+
 
 @router.get('/{pipeline_id}/board')
 async def board(pipeline_id: int, q: str = Query('', max_length=100), mine: bool = False,

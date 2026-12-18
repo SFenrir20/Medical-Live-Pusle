@@ -1,4 +1,4 @@
-"""WhatsApp Cloud API (official, Meta): sending text and approved templates, and reading the templates
+"""WhatsApp Cloud API (official, Meta): sending text, media and approved templates, and reading the templates
 of the account. The token lives only in a server variable and never appears in logs, errors or answers.
 
 Two rules of Meta shape everything here:
@@ -148,6 +148,36 @@ async def sender_phone() -> str:
     if not isinstance(phone, str) or not phone.strip():
         raise CloudError('No se pudo verificar el número remitente con Meta.', definitive=False)
     return phone.strip()
+
+
+async def send_media(phone: str | None, kind: str, name: str, mime: str, data: bytes,
+                     caption: str, *, user_id: str | None = None) -> str:
+    creds = credentials()
+    if not creds:
+        raise CloudError('WhatsApp Cloud no está configurado.', definitive=True)
+    # Upload privately. Only the second POST can actually deliver a message.
+    try:
+        pool = nullcontext(_sender) if _sender is not None else httpx.AsyncClient(timeout=SEND_TIMEOUT)
+        async with pool as client:
+            response = await client.post(url(f'{creds.number_id}/media'),
+                                         headers={'Authorization': f'Bearer {creds.token}'},
+                                         data={'messaging_product': 'whatsapp', 'type': mime},
+                                         files={'file': (name, data, mime)}, timeout=60)
+        response.raise_for_status()
+        ref = response.json().get('id')
+    except (httpx.HTTPError, ValueError, AttributeError):
+        ref = None
+    if not isinstance(ref, str) or not ref:
+        raise CloudError('WhatsApp no recibió el archivo. Revisa su formato y vuelve a intentarlo.',
+                         definitive=True)
+    media = {'id': ref}
+    if caption and kind != 'audio':
+        media['caption'] = caption
+    if kind == 'document':
+        media['filename'] = name
+    who = {'recipient': user_id} if phone is None and user_id else {'to': to_number(phone or '')}
+    return wamid(await _post(f'{creds.number_id}/messages', {
+        'messaging_product': 'whatsapp', 'recipient_type': 'individual', **who, 'type': kind, kind: media}))
 
 
 async def send_text(phone: str | None, text: str, *, user_id: str | None = None) -> str:

@@ -23,7 +23,7 @@ INGEST = {'Authorization': 'Bearer ingest-secret'}
 API, WA, AUTO = '/api/social-live', '/api/whatsapp', '/api/automation'
 HOOK, SECRET = '/api/whatsapp-cloud/webhook', 'app-secret-123'
 PHONE = '+51987654321'
-ROLES = {'ana': 'agente_ventas', 'bea': 'agente_ventas', 'sup': 'supervisor', 'boss': None}
+ROLES = {'jefa': 'jefe_marketing', 'ana': 'agente_ventas', 'bea': 'agente_ventas', 'sup': 'supervisor', 'boss': None}
 
 
 def auth(user):
@@ -220,7 +220,7 @@ async def test_a_delivery_failure_reported_later_marks_the_message(env, cloud, m
         assert message.status == 'blocked' and '24 horas' in message.error
 
 
-async def test_the_channel_follows_the_sender_and_images_wait(env, cloud, meta):
+async def test_the_channel_follows_the_sender_and_rejects_corrupt_images(env, cloud, meta):
     client, factory = env
     await hear(factory)
     conversation = await chat(client)
@@ -229,7 +229,7 @@ async def test_the_channel_follows_the_sender_and_images_wait(env, cloud, meta):
     photo = await client.post(f'{WA}/conversations/{conversation}/images', headers=auth('ana'),
                               data={'request_id': str(uuid4()), 'text': ''},
                               files={'file': ('a.png', b'\x89PNG\r\n\x1a\n' + b'0' * 40, 'image/png')})
-    assert photo.status_code == 409
+    assert photo.status_code == 422
     status = (await client.get(f'{WA}/status', headers=auth('ana'))).json()
     assert status['cloud']['send_via'] == 'cloud' and status['cloud']['configured'] is True
 
@@ -736,3 +736,126 @@ async def test_a_queued_message_is_sent_only_once_even_if_both_try(env, cloud, m
     assert await cloud_send.deliver(factory, message_id) == 'sent'
     assert await cloud_send.deliver(factory, message_id) is None
     assert meta.texts[before:] == [(PHONE, 'una vez')]
+
+
+@pytest.mark.parametrize(('name', 'kind', 'mime', 'data'), [
+    ('foto.png', 'image', 'image/png', None),
+    ('video.mp4', 'video', 'video/mp4', b'0000ftypisom....moov....avc1....mdat'),
+    ('nota.mp3', 'audio', 'audio/mpeg', b'ID3' + bytes(60)),
+    ('info.pdf', 'document', 'application/pdf', b'%PDF-1.7 example %%EOF'),
+])
+async def test_cloud_chat_media_is_uploaded_once_and_stays_private(env, cloud, monkeypatch, name, kind, mime, data):
+    import io
+
+    import httpx
+    from PIL import Image
+
+    if data is None:
+        buf = io.BytesIO()
+        Image.new('RGB', (3, 3)).save(buf, 'PNG')
+        data = buf.getvalue()
+    client, factory = env
+    await hear(factory)
+    conversation = await chat(client, user='jefa')
+    requests = []
+
+    def handle(req):
+        requests.append(req)
+        if req.url.path.endswith('/media'):
+            return httpx.Response(200, json={'id': 'media-123'})
+        return httpx.Response(200, json={'messages': [{'id': 'wamid.outgoing'}]})
+
+    path = f'{WA}/conversations/{conversation}/media'
+    caption = '' if kind == 'audio' else 'Adjunto'
+    form = {'request_id': str(uuid4()), 'text': caption}
+    files = {'file': (name, data, mime)}
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as sender_http:
+        monkeypatch.setattr(cloud_api, '_sender', sender_http)
+        assert (await client.post(path, headers=auth('bea'), data=form, files=files)).status_code == 409
+        first = await client.post(path, headers=auth('jefa'), data=form, files=files)
+        assert first.status_code == 202, first.text
+        message = first.json()
+        assert message['media']['kind'] == kind and message['media']['size'] == len(data)
+        retry = await client.post(path, headers=auth('jefa'), data=form, files=files)
+        assert retry.json()['id'] == message['id'] and retry.json()['status'] == 'sent'
+        assert len(requests) == 2 and requests[0].url.path.endswith('/15167466/media')
+        assert data in requests[0].content and mime.encode() in requests[0].content
+        payload = json.loads(requests[1].content)
+        assert payload['to'] == PHONE[1:] and payload['type'] == kind
+        expected = {'id': 'media-123'}
+        if caption:
+            expected['caption'] = caption
+        if kind == 'document':
+            expected['filename'] = name
+        assert payload[kind] == expected
+        url = f"{WA}/messages/{message['id']}/media"
+        assert (await client.get(url, headers=auth('bea'))).status_code == 403
+        assert (await client.get(url, headers=auth('jefa'))).content == data
+        other = {'file': ('otro.pdf', b'%PDF-1.7 another %%EOF', 'application/pdf')}
+        assert (await client.post(path, headers=auth('jefa'), data=form, files=other)).status_code == 409
+        assert len(requests) == 2
+
+
+async def test_cloud_attachments_reject_invalid_files_captions_and_closed_window(env, cloud):
+    client, factory = env
+    await hear(factory, minutes_ago=1500)
+    conversation = await chat(client)
+
+    async def upload(filename, content, caption=''):
+        response = await client.post(f'{WA}/conversations/{conversation}/media', headers=auth('ana'),
+                                     data={'request_id': str(uuid4()), 'text': caption},
+                                     files={'file': (filename, content, 'application/octet-stream')})
+        return response.status_code
+
+    assert await upload('audio.mp3', b'ID3' + bytes(50), 'Texto') == 422
+    assert await upload('archivo.pdf', b'%PDF-1.7 test %%EOF', 'x' * 1025) == 422
+    assert await upload('video.mp4', b'<html>Not video</html>') == 422
+    assert await upload('imagen.png', bytes(5 * 1024 * 1024 + 1)) == 413
+    assert await upload('archivo.pdf', b'%PDF-1.7 test %%EOF') == 409
+
+
+async def test_cloud_worker_recovers_media_without_mirror_send_or_text_fallback(env, cloud, meta, monkeypatch):
+    from fastapi import BackgroundTasks
+
+    from livepulse.modules.whatsapp.outgoing_media import Attachment
+
+    client, factory = env
+    await hear(factory)
+    conversation = await chat(client)
+    calls = []
+
+    async def upload(*args, **kwargs):
+        calls.append(args)
+        return 'wamid.recovered'
+
+    monkeypatch.setattr(cloud_api, 'send_media', upload)
+    data = b'%PDF-1.7 example %%EOF'
+    file = Attachment('document', 'application/pdf', 'info.pdf', data, hashlib.sha256(data).hexdigest())
+    async with factory() as session:
+        chat_row = await session.get(ChatConversation, conversation)
+        message = await cloud_send.send(session, chat_row, 'ana', str(uuid4()), text='Ficha',
+                                        attachment=file, background=BackgroundTasks())
+        mid = message.id
+    await service.tick(factory)
+    assert not calls and not meta.texts
+    assert await cloud_send.recover(factory, service.now() + timedelta(seconds=30)) == 1
+    assert await cloud_send.deliver(factory, mid) is None
+    assert calls == [(PHONE, 'document', 'info.pdf', 'application/pdf', data, 'Ficha')]
+    assert not meta.texts
+
+
+async def test_refused_upload_never_posts_the_message(cloud, monkeypatch):
+    import httpx
+
+    calls = []
+
+    def refuse(req):
+        calls.append(req.url.path)
+        return httpx.Response(400, json={'error': {'message': 'private'}})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(refuse)) as sender_http:
+        monkeypatch.setattr(cloud_api, '_sender', sender_http)
+        with pytest.raises(cloud_api.CloudError) as error:
+            await cloud_api.send_media(PHONE, 'audio', 'nota.mp3', 'audio/mpeg', b'ID3', '')
+    assert error.value.definitive and 'private' not in str(error.value)
+    assert len(calls) == 1 and calls[0].endswith('/media')

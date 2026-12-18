@@ -4,7 +4,8 @@ import { useAuth } from "@/context/AuthContext";
 import { TemplateCreator } from "./TemplateCreator";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { chatApi, type WaTemplate } from "@/features/chats/api";
-import { api, Broadcast, Channel, problemText } from "./api";
+import { DeliveryLog, DeliverySummary } from "./DeliveryLog";
+import { api, Broadcast, Channel, type DeliveryFilter, problemText } from "./api";
 import { Banner, buttonClass, Field, ghostButtonClass, inputClass, Section, when } from "./ui";
 
 const STATUS: Record<Broadcast["status"], { label: string; style: string }> = {
@@ -34,20 +35,45 @@ function Detail({ id, canManage, onBack, onDuplicate }: {
   const [starting, setStarting] = useState(false);
   const [confirm, setConfirm] = useState("");
 
+  const [query, setQuery] = useState<{ state: DeliveryFilter; offset: number }>({ state: "all", offset: 0 });
+  const [loadError, setLoadError] = useState("");
+  const request = useRef(0);
+  const loading = useRef(false);
   const load = useCallback(async () => {
+    const current = ++request.current;
+    loading.current = true;
     try {
-      setB(await api.broadcast(id));
+      const next = await api.broadcast(id, query.state, query.offset);
+      if (request.current === current) {
+        setB(next);
+        setLoadError("");
+      }
     } catch (e) {
-      setNotice({ tone: "error", text: problemText(e) });
+      if (request.current === current) setLoadError(problemText(e));
+    } finally {
+      if (request.current === current) loading.current = false;
     }
-  }, [id]);
+  }, [id, query]);
   useEffect(() => {
     void load();
-    const timer = window.setInterval(() => void load(), 5000);
-    return () => window.clearInterval(timer);
+    const refresh = () => {
+      if (!document.hidden && !loading.current) void load();
+    };
+    const timer = window.setInterval(refresh, 5000);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      request.current++;
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", refresh);
+    };
   }, [load]);
 
-  if (!b) return <p className="mt-6 text-sm text-muted">Cargando…</p>;
+  if (!b) return loadError ? (
+    <div className="mt-6 space-y-3">
+      <Banner tone="error">{loadError}</Banner>
+      <button type="button" className={ghostButtonClass} onClick={onBack}>← Difusiones</button>
+    </div>
+  ) : <p className="mt-6 text-sm text-muted">Cargando…</p>;
   const act = async (fn: () => Promise<unknown>, ok: string) => {
     setNotice(null);
     try {
@@ -87,7 +113,7 @@ function Detail({ id, canManage, onBack, onDuplicate }: {
               {STATUS[b.status].label}
             </span>
             <span className="text-sm text-muted">
-              {b.sent} enviados · {b.skipped} omitidos · {b.failed} fallidos · {b.total} en total
+              {b.sent} aceptados · {b.skipped} omitidos · {b.failed} fallidos al enviar · {b.total} en total
             </span>
           </div>
           <div className="mt-3 h-2.5 overflow-hidden rounded-full bg-slate-100">
@@ -118,6 +144,8 @@ function Detail({ id, canManage, onBack, onDuplicate }: {
             {b.body}
           </p>
         </div>
+        {loadError && <Banner tone="error">No se pudo actualizar el registro. {loadError}</Banner>}
+        <DeliverySummary broadcast={b} />
         {notice && <Banner tone={notice.tone}>{notice.text}</Banner>}
         {canManage && (
           <div className="grid gap-4 md:grid-cols-2">
@@ -216,31 +244,7 @@ function Detail({ id, canManage, onBack, onDuplicate }: {
             </div>
           </div>
         )}
-        {b.recipients && (
-          <div className="overflow-x-auto rounded-2xl border border-line bg-white">
-            <table className="w-full text-left text-sm">
-              <thead className="text-[11px] uppercase tracking-wide text-muted">
-                <tr>
-                  <th className="px-4 py-3">Teléfono</th>
-                  <th className="px-2 py-3">Nombre</th>
-                  <th className="px-2 py-3">Estado</th>
-                </tr>
-              </thead>
-              <tbody>
-                {b.recipients.map((r) => (
-                  <tr key={r.phone} className="border-t border-line">
-                    <td className="px-4 py-2 font-mono text-xs">{r.phone}</td>
-                    <td className="px-2 py-2">{r.name ?? "—"}</td>
-                    <td className="px-2 py-2 text-xs">
-                      {r.status}
-                      {r.error ? ` (${r.error})` : ""}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
+        <DeliveryLog broadcast={b} onChange={setQuery} />
       </div>
     </Section>
   );
@@ -675,7 +679,7 @@ export function BroadcastsTab({
               <th className="px-4 py-3">Difusión</th>
               <th className="px-2 py-3">Canal</th>
               <th className="px-2 py-3">Estado</th>
-              <th className="px-2 py-3">Enviados</th>
+              <th className="px-2 py-3">Aceptados / total</th>
               <th className="px-2 py-3">Creada</th>
               <th />
             </tr>
