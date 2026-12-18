@@ -7,7 +7,7 @@ from ...shared.db import get_session
 from ..chat.service import utcnow
 from ..social_live.security import require_scope
 from ..whatsapp import api as wa_api
-from . import autopipeline, sites
+from . import autopipeline, lolcli_sync, reminders, sites  # noqa: F401  (reminders: answer hook)
 from .api import iso, perms, reader
 from .appointments import parse_appointment, short_confirmation, starts_at
 from .models import AutoLog
@@ -43,7 +43,10 @@ async def undo(log_id: int, who=Depends(reader), session=Depends(get_session)):
         AutoLog.undone_at.is_(None)).limit(1))
     if newer is not None:
         raise HTTPException(409, 'Hay un movimiento automático más reciente: deshazlo primero.')
-    await autopipeline.undo(session, row, who['user_id'])
+    if row.kind == lolcli_sync.KIND:
+        await lolcli_sync.undo(session, row, who['user_id'])
+    else:
+        await autopipeline.undo(session, row, who['user_id'])
     await session.commit()
     return {'id': row.id, 'undone_at': iso(row.undone_at)}
 

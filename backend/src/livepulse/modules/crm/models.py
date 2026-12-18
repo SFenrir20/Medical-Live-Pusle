@@ -188,3 +188,16 @@ class AutoLog(Base):
         Index('ux_crm_auto_message', 'kind', 'message_id', unique=True),
         Index('ix_crm_auto_conv', 'conversation_id', 'created_at'),
     )
+
+
+class Reminder(Base):
+    """An appointment reminder sent (or decided against) for one chat and one appointment time."""
+    __tablename__ = 'crm_reminders'
+    id = Column(PK_BIG, primary_key=True, autoincrement=True)
+    conversation_id = Column(PK_BIG, ForeignKey('chat_conversations.id'), nullable=False)
+    appointment_at = Column(DateTime(timezone=True), nullable=False)
+    status = Column(String(12), nullable=False)           # sending | sent | failed | skipped
+    message_id = Column(PK_BIG)
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+    __table_args__ = (Index('ux_crm_reminder', 'conversation_id', 'appointment_at', unique=True),)

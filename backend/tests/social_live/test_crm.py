@@ -276,6 +276,22 @@ async def test_scheduled_messages_use_the_outbox_and_respect_ownership(world):
     assert await send_scheduled(factory, NOW + timedelta(minutes=30)) == 0
 
 
+async def test_marketing_head_can_create_and_edit_shared_shortcuts_but_not_delete(world):
+    client, _ = world
+    url = f'{CRM}/quick-replies'
+    new = {'title': 'Sedes', 'shortcut': 'sedes', 'body': 'Sede 1', 'active': False}
+    reply = (await client.post(url, headers=auth('sup'), json=new)).json()
+    jefa = auth('jefa')
+    assert (await client.get(url, headers=jefa, params={'all': True})).json()['items'] == [reply]
+    path = f"{url}/{reply['id']}"
+    change = {**new, 'body': 'Sede 2', 'active': True}
+    assert (await client.put(path, headers=auth('ana'), json=change)).status_code == 403
+    assert (await client.put(path, headers=jefa, json=change)).status_code == 200
+    assert (await client.get(url, headers=auth('ana'))).json()['items'][0]['body'] == 'Sede 2'
+    assert (await client.post(url, headers=jefa, json={**new, 'shortcut': 'sede2'})).status_code == 201
+    assert (await client.delete(path, headers=jefa)).status_code == 403
+
+
 async def test_quick_replies_are_managed_by_supervisors_and_used_by_everyone(world):
     client, _ = world
     new = {'title': 'Precio de la valoración', 'shortcut': '/Precio', 'body': 'Hola {{nombre|}}, cuesta S/ 80.'}

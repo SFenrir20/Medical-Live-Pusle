@@ -2,7 +2,7 @@
 templates outside it, and keeping the templates of the account in step with Meta.
 
 A message is saved first and only then sent, so a retry with the same request id never sends twice.
-Free text is QUEUED: the agent gets the message back at once and `deliver` talks to Meta right after
+Free text and media are QUEUED: the agent gets the message back at once and `deliver` talks to Meta right after
 the answer (a background task), so nobody waits for Meta on screen. If the server stops in between, the
 worker (`recover`) sends what is still queued, and marks as "sin confirmar" what was half sent (never
 resent: Meta has no idempotency key, a second try could arrive twice). Templates are still sent inline.
@@ -15,11 +15,13 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from ..chat.models import ChatConversation, ChatMessage, OptOut
+from ..chat.dm_media import of_message
+from ..chat.models import ChatAttachment, ChatConversation, ChatMessage, OptOut
 from ..chat.sender import active_sender
 from ..chat.service import aware
 from . import cloud_api, service
 from .models import WaTemplate
+from .outgoing_media import Attachment
 
 log = logging.getLogger(__name__)
 WINDOW = timedelta(hours=24)
@@ -47,14 +49,18 @@ def factory_of(session):
 
 
 async def send(session, conversation, actor: str, request_id: str, *, text: str | None = None,
-               template: dict | None = None, background=None) -> ChatMessage:
+               template: dict | None = None, background=None, attachment: Attachment | None = None) -> ChatMessage:
     """`template` = {'name', 'language', 'variables': [...], 'body': rendered text}. With `background`
-    (FastAPI's BackgroundTasks) free text is queued and sent right after the answer."""
+    (FastAPI's BackgroundTasks) free text and attachments are queued and sent right after the answer."""
     started = perf_counter()
     shown = (template['body'] if template else text) or ''
+    if attachment and (template or background is None):
+        raise ValueError('Media requires a queued message without a template')
     previous = await session.scalar(select(ChatMessage).where(ChatMessage.wa_request_id == request_id))
     if previous:
-        if previous.conversation_id != conversation.id or previous.author_id != actor or previous.body != shown:
+        if (previous.conversation_id != conversation.id or previous.author_id != actor or previous.body != shown
+                or previous.media_id != (attachment.digest if attachment else None)
+                or (attachment and previous.media_name != attachment.name)):
             raise HTTPException(409, 'El identificador de envío ya corresponde a otro mensaje.')
         return previous
     by_user_id = conversation.phone is None and bool(conversation.contact_ref)
@@ -73,6 +79,12 @@ async def send(session, conversation, actor: str, request_id: str, *, text: str 
                           template_preview=template.get('preview') if template else None,
                           created_at=service.now())
     session.add(message)
+    if attachment:
+        message.media_id, message.media_kind = attachment.digest, attachment.kind
+        message.media_name, message.media_size = attachment.name, len(attachment.data)
+        await session.flush()
+        session.add(ChatAttachment(message_id=message.id, data=attachment.data, mime=attachment.mime,
+                                   size=len(attachment.data), fetched_at=service.now()))
     conversation.bot_active = False
     conversation.last_message_at = service.now()
     await session.commit()                          # visible (and idempotent) before the network call
@@ -117,7 +129,7 @@ async def settle(session, message, wamid, failure) -> None:
 
 
 async def deliver(factory, message_id: int) -> str | None:
-    """Send one queued text. Only the call that moves it from "queued" to "sending" sends it, so the
+    """Send one queued text or attachment. Only the call that moves it from "queued" to "sending" sends it, so the
     background task and the worker can never both send the same message."""
     async with factory() as session, session.begin():
         message = await session.get(ChatMessage, message_id, with_for_update=True)
@@ -125,12 +137,32 @@ async def deliver(factory, message_id: int) -> str | None:
             return None
         conversation = await session.get(ChatConversation, message.conversation_id)
         by_user_id = conversation.phone is None and bool(conversation.contact_ref)
+        media = None
+        if message.media_id:
+            registry = await service.registry_for(session, conversation)
+            owner = registry.advisor_id if registry else conversation.advisor_id
+            if (owner != message.author_id or conversation.sender_key != active_sender()
+                    or not window_open(conversation)
+                    or (conversation.phone and await session.get(OptOut, conversation.phone) is not None)):
+                message.status, message.error = 'blocked', 'Ya no se puede enviar el archivo a este contacto.'
+                return message.status
+            file = await of_message(session, message.id)
+            if not file or not file.data:
+                message.status, message.error = 'blocked', 'No se encontró el archivo adjunto.'
+                return message.status
+            media = (message.media_kind, message.media_name, file.mime, file.data)
         phone, text = conversation.phone, message.body
         user_id = conversation.contact_ref if by_user_id else None
         message.status = 'sending'
+        created = aware(message.created_at)
+    queue_ms = max(0, (service.now() - created).total_seconds() * 1000)
     started = perf_counter()
     try:
-        wamid, failure = await cloud_api.send_text(phone, text, user_id=user_id), None
+        if media:
+            wamid = await cloud_api.send_media(phone, *media, text, user_id=user_id)
+        else:
+            wamid = await cloud_api.send_text(phone, text, user_id=user_id)
+        failure = None
     except cloud_api.CloudError as exc:
         wamid, failure = None, exc
     except Exception:                                       # unexpected: report, never resend
@@ -142,9 +174,9 @@ async def deliver(factory, message_id: int) -> str | None:
         await settle(session, message, wamid, failure)
         status = message.status
     total_ms = (perf_counter() - started) * 1000
-    if total_ms >= 500:
-        log.info('Slow queued WhatsApp send status=%s meta_ms=%.0f finalize_ms=%.0f',
-                 status, meta_ms, total_ms - meta_ms)
+    if total_ms + queue_ms >= 500:
+        log.info('Slow queued WhatsApp send status=%s queue_ms=%.0f meta_ms=%.0f finalize_ms=%.0f',
+                 status, queue_ms, meta_ms, total_ms - meta_ms)
     return status
 
 
@@ -155,7 +187,7 @@ async def recover(factory, now=None) -> int:
         return 0
     now = now or service.now()
     mine = (ChatMessage.direction == 'out', ChatMessage.author_kind == 'agent',
-            ChatMessage.wa_request_id.is_not(None), ChatMessage.media_id.is_(None),
+            ChatMessage.wa_request_id.is_not(None),
             ChatConversation.channel_id == service.CHANNEL, ChatConversation.sender_key == active_sender())
     async with factory() as session, session.begin():
         stuck = (await session.scalars(select(ChatMessage).join(

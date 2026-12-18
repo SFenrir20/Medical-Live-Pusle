@@ -1,4 +1,4 @@
-import { FormEvent, useCallback, useEffect, useState } from "react";
+import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { Pencil, Trash2 } from "lucide-react";
 import { chatApi, problem, QuickReply } from "@/features/chats/api";
 
@@ -6,10 +6,11 @@ const input =
   "w-full rounded-xl border border-line bg-white px-3 py-2 text-sm outline-none focus:border-primary";
 const empty = { title: "", shortcut: "", body: "", active: true };
 
-/** The pre-written messages ("mensajes pregrabados"): a supervisor or admin writes them once and
+/** The pre-written messages ("mensajes pregrabados"): an editor writes them once and
  *  every agent inserts them in a chat with a shortcut (/precio) or the lightning button.
  *  {{nombre}} (or {{nombre|paciente}} with a fallback) is replaced by the contact's name. */
-export function QuickRepliesManager({ canManage }: { canManage: boolean }) {
+export function QuickRepliesManager({ canManage, canDelete }: { canManage: boolean; canDelete: boolean }) {
+  const titleInput = useRef<HTMLInputElement>(null);
   const [items, setItems] = useState<QuickReply[]>([]);
   const [form, setForm] = useState(empty);
   const [editing, setEditing] = useState<number | null>(null);
@@ -55,7 +56,15 @@ export function QuickRepliesManager({ canManage }: { canManage: boolean }) {
 
   return (
     <section className="mt-5 rounded-2xl border border-line bg-white p-5">
-      <h3 className="text-lg font-bold">Mensajes pregrabados</h3>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="text-lg font-bold">Respuestas rápidas del chat</h3>
+        {canManage && !editing && (
+          <button type="button" className="rounded-xl bg-primary px-3 py-2 text-sm font-bold text-white"
+            onClick={() => titleInput.current?.focus()}>
+            + Nueva respuesta
+          </button>
+        )}
+      </div>
       <p className="mt-1 text-sm text-muted">
         Respuestas para precios, ubicaciones, preparación, recuperación y horarios. Las asesoras las
         usan con un atajo como <code>/precio</code>.
@@ -86,6 +95,8 @@ export function QuickRepliesManager({ canManage }: { canManage: boolean }) {
                   className="flex items-center gap-1 text-primary"
                   onClick={() => {
                     setEditing(r.id);
+                    setError("");
+                    titleInput.current?.focus();
                     setForm({
                       title: r.title,
                       shortcut: r.shortcut,
@@ -96,13 +107,13 @@ export function QuickRepliesManager({ canManage }: { canManage: boolean }) {
                 >
                   <Pencil size={12} /> Editar
                 </button>
-                <button
+                {canDelete && <button
                   type="button"
                   className="flex items-center gap-1 text-red-600"
                   onClick={() => void remove(r)}
                 >
                   <Trash2 size={12} /> Borrar
-                </button>
+                </button>}
               </p>
             )}
           </article>
@@ -121,6 +132,7 @@ export function QuickRepliesManager({ canManage }: { canManage: boolean }) {
               Título
               <input
                 className={`${input} mt-1`}
+                ref={titleInput}
                 value={form.title}
                 maxLength={80}
                 onChange={(e) => setForm({ ...form, title: e.target.value })}

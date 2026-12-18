@@ -144,7 +144,7 @@ export function ConversationDialog({
     setError("");
     try {
       const message = file
-        ? await chatApi.sendImage(id, requestId, text, file)
+        ? await chatApi.sendMedia(id, requestId, text, file)
         : await chatApi.send(id, requestId, text);
       sentRevision.current++;
       setThread((old) =>

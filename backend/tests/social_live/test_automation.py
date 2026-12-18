@@ -13,6 +13,7 @@ from livepulse.modules.automation import broadcasts as broadcast_sender
 from livepulse.modules.automation import models as am
 from livepulse.modules.chat import channels, service
 from livepulse.modules.chat import models as cm
+from livepulse.modules.whatsapp.models import MirrorReceipt
 from livepulse.shared import auth as clerk
 from livepulse.shared.config import settings
 
@@ -576,3 +577,49 @@ async def test_broadcast_on_the_mirror_pauses_itself_when_the_policy_forbids_it(
     assert [p for p, _ in fake_mirror.sent] == [phones[0], phones[0]]
     detail = (await client.get(f'{AUTO}/broadcasts/{bid}', headers=person('root'))).json()
     assert detail['status'] == 'paused'
+
+
+async def test_broadcast_delivery_receipts_filter_pagination_and_privacy(world):
+    client, factory = world
+    now = service.utcnow()
+    async with factory() as session:
+        await service.ensure_simulator(session)
+        campaign = am.Broadcast(name='Delivery', channel_id='simulador', body='Hola',
+                                total=53, sent=5, status='sending')
+        session.add(campaign)
+        await session.flush()
+        bid = campaign.id
+        for i in range(53):
+            phone = f'+51900000{i:03d}'
+            session.add(am.BroadcastRecipient(broadcast_id=bid, phone=phone,
+                                              status='sent' if i < 5 else 'pending',
+                                              sent_at=now if i < 5 else None))
+            if i >= 5:
+                continue
+            conversation = await service.get_conversation(session, 'simulador', phone)
+            data = dict(conversation_id=conversation.id, direction='out', body='Hola',
+                        author_kind='bot', broadcast_id=bid)
+            session.add(cm.ChatMessage(**data, author_id=f'broadcast:{bid}', external_id=f'wa{i}',
+                                       status='blocked' if i == 4 else 'sent',
+                                       error='unreachable' if i == 4 else None,
+                                       sent_at=now if i == 1 else None, read_at=now if i == 3 else None))
+            if i == 0:
+                session.add(cm.ChatMessage(**data, author_id='root', status='sent', read_at=now))
+                session.add(MirrorReceipt(external_id='wa0', phone=PATIENT, read_at=now))
+            if i == 2:
+                session.add(MirrorReceipt(external_id='wa2', phone=phone, delivered_at=now))
+        await session.commit()
+    url = f'{AUTO}/broadcasts/{bid}'
+    first = (await client.get(url, headers=person('root'))).json()
+    assert first['delivery_counts'] == dict(pending=48, accepted=1, sent=1, delivered=1, read=1, failed=1)
+    assert first['recipients_by_status'] == dict(pending=48, sent=5)
+    rows = first['recipients']
+    assert len(rows) == 50 and rows[0]['processed_at'] and rows[0]['sent_at'] is None
+    assert rows[1]['sent_at'] and rows[2]['delivered_at'] and rows[3]['read_at']
+    assert rows[4]['error'] == 'unreachable'
+    last = (await client.get(f'{url}?offset=50', headers=person('sup'))).json()
+    assert len(last['recipients']) == 3 and last['recipient_page']['total'] == 53
+    filtered = (await client.get(f'{url}?state=read', headers=person('root'))).json()
+    assert filtered['recipients'] == [rows[3]] and filtered['recipient_page']['total'] == 1
+    summary = (await client.get(url, headers=person('jefa'))).json()
+    assert summary['delivery_counts'] == first['delivery_counts'] and 'recipients' not in summary

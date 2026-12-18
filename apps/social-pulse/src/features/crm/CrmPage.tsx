@@ -265,9 +265,11 @@ function Contacts({ mayAssign }: { mayAssign: boolean }) {
 
 function Automations({
   canManageReplies,
+  canDeleteReplies,
   canManage,
 }: {
   canManageReplies: boolean;
+  canDeleteReplies: boolean;
   canManage: boolean;
 }) {
   const [open, setOpen] = useState<"bot" | "replies" | "widget" | null>(null);
@@ -342,13 +344,8 @@ function Automations({
       </p>
       {open === "replies" && (
         <>
+          <QuickRepliesManager canManage={canManageReplies} canDelete={canDeleteReplies} />
           <PresetMessages canManage={canManage} />
-          <details className="mt-5 rounded-2xl border border-line bg-white p-5">
-            <summary className="cursor-pointer text-sm font-bold">
-              Biblioteca de respuestas manuales y atajos para las asesoras
-            </summary>
-            <QuickRepliesManager canManage={canManageReplies} />
-          </details>
         </>
       )}
       {open === "widget" && <MedicalClic canManage={canManage} />}
@@ -521,7 +518,8 @@ export function CrmPage() {
           )}
           {tab === "automations" && (
             <Automations
-              canManageReplies={permissions.includes("crm:manage")}
+              canManageReplies={permissions.includes("crm:manage") || permissions.includes("quick_replies:edit")}
+              canDeleteReplies={permissions.includes("crm:manage")}
               canManage={overview?.can_manage ?? false}
             />
           )}

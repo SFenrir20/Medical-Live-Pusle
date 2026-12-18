@@ -34,6 +34,10 @@ const get = async <T>(url: string, params?: object) =>
   (await apiClient.get<T>(url, { params })).data;
 
 export const funnelApi = {
+  messageStatuses: async (id: number, ids: number[], signal: AbortSignal) =>
+    (await apiClient.post<{ items: { id: number; status: string }[] }>(
+      `/crm/pipelines/${id}/message-statuses`, { ids }, { signal },
+    )).data.items,
   list: async (signal?: AbortSignal) =>
     (await apiClient.get<{ items: Funnel[] }>("/crm/pipelines", { signal })).data.items,
   templates: () => get<{ items: Template[] }>("/crm/pipelines/templates").then((r) => r.items),

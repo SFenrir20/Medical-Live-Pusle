@@ -1,5 +1,6 @@
 import { FormEvent, memo, useState } from "react";
 import {
+  AlertCircle,
   Camera,
   Check,
   CheckCheck,
@@ -104,8 +105,13 @@ export function Preview({ c }: { c: ConversationItem }) {
           <CheckCheck size={14} className="shrink-0 text-slate-400" aria-label="Entregado" />
         ) : status === "sent" ? (
           <Check size={14} className="shrink-0 text-slate-400" aria-label="Enviado" />
-        ) : (
+        ) : status === "queued" || status === "sending" ? (
           <Clock size={12} className="shrink-0 text-slate-400" aria-label="En cola" />
+        ) : (
+          <span className="flex shrink-0 items-center gap-1 text-[11px] text-red-700">
+            <AlertCircle size={12} />
+            {status === "failed" || status === "blocked" ? "No enviado" : "Sin confirmar"}
+          </span>
         ))}
       {Icon && <Icon size={14} className="shrink-0" aria-hidden />}
       <span className="truncate">{text || (kind ? "" : "Mensaje")}</span>

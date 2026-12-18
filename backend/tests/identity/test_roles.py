@@ -80,7 +80,7 @@ async def test_each_clerk_role_opens_exactly_its_views(env):
     assert 'read' not in PERMISSIONS['agente_ventas']
     assert {'read', 'export'} <= PERMISSIONS['gerente']
     marketing = PERMISSIONS['jefe_marketing']
-    assert marketing == PERMISSIONS['gerente'] | {'broadcasts:manage', 'wa:send', 'contacts:read',
+    assert marketing == PERMISSIONS['gerente'] | {'broadcasts:manage', 'quick_replies:edit', 'wa:send', 'contacts:read',
                                                    'contacts:claim', 'contacts:update'}
     assert not {'contacts:assign_any', 'wa:manage', 'automation:manage'} & marketing
     assert 'broadcasts:manage' not in PERMISSIONS['gerente']

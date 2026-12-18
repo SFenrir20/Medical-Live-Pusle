@@ -264,6 +264,7 @@ async def ingest(session, event, *, sender_key=None, cloud_media=None):
             message = await session.scalar(select(ChatMessage).where(ChatMessage.wa_request_id == request_id))
             if message and message.conversation_id != conversation.id:
                 raise MirrorEventError('outgoing_conversation_mismatch')
+        created = message is None
         if message is None:
             message = ChatMessage(conversation_id=conversation.id,
                 direction='out' if event['from_me'] else 'in',
@@ -301,6 +302,8 @@ async def ingest(session, event, *, sender_key=None, cloud_media=None):
         await apply_receipt(session, message)
         if not event.get('historical', False):
             await after_send(session, message)
+            if created and message.direction == 'in':
+                await hooks.run_rules(session, conversation, message)
     else:
         raise MirrorEventError('unknown_event_type')
 
@@ -376,7 +379,7 @@ async def cloud_outbox(payload: dict) -> dict:
     as the connector's, plus "blocked" for what Meta refuses for good."""
     from . import cloud_api
     if payload.get('media_id'):
-        return {'state': 'blocked', 'error': 'Por la API oficial por ahora se envía solo texto.'}
+        return {'state': 'blocked', 'error': 'Los archivos se envían desde el chat de WhatsApp Cloud.'}
     try:
         return {'state': 'sent', 'external_id': await cloud_api.send_text(payload['phone'], payload['text']),
                 'at': datetime.now(timezone.utc).isoformat()}
@@ -405,6 +408,8 @@ async def tick(factory):
     async with factory() as session:
         ids = list((await session.scalars(select(ChatMessage.id).join(ChatConversation).where(
             ChatConversation.channel_id == CHANNEL, ChatConversation.sender_key == active_sender(),
+            # Cloud media belongs exclusively to cloud_send.deliver and its recovery worker.
+            ChatMessage.media_id.is_(None) if settings.wa_send_via == 'cloud' else True,
             ChatMessage.wa_request_id.is_not(None), ChatMessage.status.in_(['queued', 'sending']))
             .order_by(ChatMessage.id).limit(25))).all())
     # Return to inbound import regularly even when the outbox is full. One send

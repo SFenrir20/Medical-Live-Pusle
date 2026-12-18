@@ -8,6 +8,12 @@ class Settings(BaseSettings):
     lolcli_user: str = ""
     lolcli_password: str = ""
     lolcli_dni_type: str = ""
+    # Worker: move branch-funnel cards from what LOLCLI says happened (read-only).
+    lolcli_sync: bool = False
+    # Worker: WhatsApp template sent before each appointment (name of an APPROVED template; empty = off).
+    # Its variables: {{1}} branch, {{2}} hour range of the appointment.
+    appointment_reminder_template: str = ""
+    appointment_reminder_minutes: int = 120
     clerk_issuer: str = ""
     clerk_authorized_parties: list[str] = []
     # Roles are assigned in Clerk (user Public metadata: {"livepulse": {"role": "..."}}).

@@ -36,7 +36,7 @@ from ..identity.roles import permissions_of
 from ..social_live.contacts import claim
 from ..social_live.models import CapturedPhone, Live, PhoneRegistry
 from ..social_live.security import require_scope
-from . import cloud_api, cloud_send, gateway, service
+from . import cloud_api, cloud_send, gateway, outgoing_media, service
 from .models import WaTemplate
 
 INBOX_CHANNELS = (service.CHANNEL, *DM_CHANNELS)
@@ -451,16 +451,21 @@ def file_response(content: bytes, mime: str, inline: bool, filename: str | None,
     return Response(content, media_type=mime, headers=headers)
 
 
+@router.post('/conversations/{conversation_id}/media', status_code=202)
 @router.post('/conversations/{conversation_id}/images', status_code=202)
-async def send_image(conversation_id: int, request_id: Annotated[UUID, Form()],
+async def send_media(conversation_id: int, background: BackgroundTasks, request_id: Annotated[UUID, Form()],
                      file: Annotated[UploadFile, File()],
                      text: Annotated[str, Form(max_length=4000)] = '',
                      who=Depends(sender), session=Depends(get_session)):
+    # Validate the upload before locking the contact.
+    attachment = await outgoing_media.read(file, text.strip()) if cloud_api.sending_via_cloud() else None
     conversation, _ = await access(session, conversation_id, who, own=True)
     if conversation.channel_id != service.CHANNEL:
         raise HTTPException(409, WHATSAPP_ONLY)
-    if cloud_api.sending_via_cloud():
-        raise HTTPException(409, 'Por la API oficial se envía texto y plantillas; las imágenes llegan después.')
+    if attachment:
+        message = await cloud_send.send(session, conversation, who['user_id'], str(request_id),
+                                        text=text.strip(), attachment=attachment, background=background)
+        return message_item(message)
     content = await file.read(MAX_IMAGE + 1)
     if len(content) > MAX_IMAGE:
         raise HTTPException(413, 'La imagen supera los 8 MB.')

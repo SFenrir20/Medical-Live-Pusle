@@ -279,7 +279,7 @@ export function ChatsPage() {
     }
     try {
       const message = file
-        ? await chatApi.sendImage(id, requestId, text, file)
+        ? await chatApi.sendMedia(id, requestId, text, file)
         : await chatApi.send(id, requestId, text);
       if (selectedRef.current === id) {
         sentRevision.current++;

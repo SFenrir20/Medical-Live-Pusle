@@ -485,3 +485,25 @@ async def test_allowlist_preserves_branch_restrictions_and_overview_matches_acce
     await client.put(f'{PIPES}/{fid}/access', headers=auth('jefa'),
                      json={'revision': 1, 'allowed_user_ids': []})
     assert (await client.get(f'{PIPES}/{fid}/board', headers=auth('ana'))).status_code == 404
+
+
+async def test_board_receipts_only_return_visible_outgoing_statuses(world):
+    client, factory = world
+    chat = await open_chat(client, CHAT_PHONE)
+    await claim(client, chat)
+    await hear(factory, CHAT_PHONE, 'Hola')
+    pid, board = await default_funnel(client)
+    incoming = board['stages'][0]['cards'][0]['last']['id']
+    sent = await client.post(f'{WA}/conversations/{chat}/messages', headers=auth('ana'),
+                             json={'request_id': str(uuid4()), 'text': 'Respuesta'})
+    assert sent.status_code == 202, sent.text
+    mid = sent.json()['id']
+    url = f'{PIPES}/{pid}/message-statuses'
+    body = {'ids': [mid, incoming]}
+    result = await client.post(url, headers=auth('ana'), json=body)
+    assert result.json() == {'items': [{'id': mid, 'status': 'queued'}]}
+    assert (await client.post(url, headers=auth('bea'), json=body)).json() == {'items': []}
+    other = await make_funnel(client)
+    result = await client.post(f"{PIPES}/{other['id']}/message-statuses", headers=auth('sup'), json=body)
+    assert result.json() == {'items': []}
+    assert (await client.post(url, headers=auth('ana'), json={'ids': [mid] * 101})).status_code == 422

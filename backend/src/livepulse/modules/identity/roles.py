@@ -30,7 +30,8 @@ PERMISSIONS: dict[str, set[str]] = {
     # Advisors of a branch: take over the patients the appointments centre booked for their branch.
     'asesor': {'screen:agent', *CONTACT_WORK, *WA_WORK},
     'gerente': {*MARKETING, *WA_REVIEW, 'pipelines:access_manage'},
-    'jefe_marketing': {*MARKETING, *WA_REVIEW, *WA_WORK, *CONTACT_WORK, 'pipelines:access_manage', 'broadcasts:manage'},
+    'jefe_marketing': {*MARKETING, *WA_REVIEW, *WA_WORK, *CONTACT_WORK, 'pipelines:access_manage',
+                       'broadcasts:manage', 'quick_replies:edit'},
     'supervisor': SUPERVISION,
     'admin': SUPERVISION,
 
